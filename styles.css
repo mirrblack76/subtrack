@@ -161,3 +161,29 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 }
 @media (max-width: 430px) { .lock-btn span { font-size: .78rem; } h1 { font-size: 1.35rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.alert { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-color: var(--danger); }
+.chips { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 14px; padding: 2px; }
+.chips button { flex-shrink: 0; min-height: 36px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--border); background: var(--card); color: var(--muted); font: inherit; font-size: .85rem; cursor: pointer; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.btn.pay { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: var(--accent); color: var(--accent); }
+.sub-card.late { border-color: var(--danger); }
+.paid-tag { color: var(--accent); font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.quick input { min-height: 40px; }
+.actions.wrap { display: grid; grid-template-columns: 1fr 1fr; }
+[data-swipe] { touch-action: pan-y; transition: transform .15s; }
+[data-swipe].ready { box-shadow: -6px 0 0 var(--accent); }
+[data-badge]:not([data-badge=""])::after { content: attr(data-badge); background: var(--danger); color: #14020a; font-size: .68rem; font-weight: 800; border-radius: 99px; min-width: 18px; text-align: center; padding: 0 4px; }
+.sidebar [data-badge]:not([data-badge=""])::after { margin-left: auto; }
+.bottom-nav a { position: relative; }
+body[data-route="dashboard"] .fab, body[data-route="settings"] .fab { display: none; }
+.bottom-nav [data-badge]:not([data-badge=""])::after { position: absolute; top: 3px; right: 16%; }
+#syncBtn[data-state="ok"] { color: var(--accent); border-color: var(--accent); }
+#syncBtn[data-state="signin"], #syncBtn[data-state="error"] { color: #fbbf24; border-color: #fbbf24; }
+#syncBtn[data-state="syncing"] { animation: pulse 1s infinite alternate; }
+@keyframes pulse { to { opacity: .4; } }
+.dialog .check { padding: 0; }
+summary { cursor: pointer; font-size: .9rem; }
+ol { padding-left: 20px; }
+code { overflow-wrap: anywhere; color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { #syncBtn { animation: none !important; } }

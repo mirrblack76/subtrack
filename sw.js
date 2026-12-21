@@ -1,5 +1,5 @@
-const CACHE = 'subtrack-v3';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json'];
+const CACHE = 'subtrack-v4';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './sync.js', './manifest.json'];
 
 self.addEventListener('install', e => {
   // Cache one by one so a single missing file does not abort the install.

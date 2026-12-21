@@ -23,6 +23,7 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M4 21h16"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.5-10A6 6 0 0118 9a4.500 4.500 0 01-.5 9z"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-13h-7z"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
@@ -41,6 +42,7 @@
         <p class="muted" id="pageSub"></p>
       </div>
       <div class="tools">
+        <button class="icon-btn" data-action="sync" id="syncBtn" hidden><svg class="ic"><use href="#i-cloud"/></svg></button>
         <button class="icon-btn" data-action="search" aria-label="Search and commands" title="Search (Ctrl+K)"><svg class="ic"><use href="#i-search"/></svg></button>
         <button class="icon-btn" data-action="privacy" id="privacyBtn" aria-label="Hide amounts" title="Hide amounts"><svg class="ic"><use href="#i-eye"/></svg></button>
         <button class="lock-btn" data-action="lock" id="lockBtn"></button>
@@ -59,6 +61,7 @@
         </select>
         <select id="filterCat" aria-label="Filter by category"><option value="">All categories</option></select>
       </div>
+      <div class="chips" id="chips"></div>
       <div id="subsList" class="subs-grid"></div>
     </section>
 
@@ -66,6 +69,29 @@
     <section id="page-insights" hidden></section>
 
     <section id="page-settings" hidden>
+      <div class="card">
+        <h2>Google Drive sync</h2>
+        <p class="muted" id="driveStatus" role="status"></p>
+        <div id="driveSetup">
+          <label>Google OAuth client ID<input id="clientId" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+          <div class="row"><button class="btn primary" data-action="drivesave">Save client ID</button></div>
+          <details><summary>How to get a client ID</summary>
+            <ol class="muted">
+              <li>Open console.cloud.google.com and create a project.</li>
+              <li>Enable the Google Drive API.</li>
+              <li>Set up the OAuth consent screen. While it is in testing, add your Gmail as a test user.</li>
+              <li>Create an OAuth client ID of type Web application.</li>
+              <li>Under Authorised JavaScript origins, add this site: <code id="origin"></code></li>
+              <li>Copy the client ID into the box above.</li>
+            </ol>
+          </details>
+        </div>
+        <div id="driveOn" class="row">
+          <button class="btn primary" data-action="sync" id="syncNow">Sync now</button>
+          <button class="btn ghost" data-action="disconnect">Disconnect</button>
+        </div>
+        <p class="muted">Saved in a hidden app folder in your Drive. SubTrack cannot see your other files.</p>
+      </div>
       <div class="card">
         <h2>Base currency</h2>
         <select id="baseCurrency" aria-label="Base currency"></select>
@@ -121,7 +147,9 @@
     </div>
     <label>Category<input name="category" list="catList" placeholder="Entertainment, Tools, …"><datalist id="catList"></datalist></label>
     <label>Notes<textarea name="notes" rows="2"></textarea></label>
+    <label class="check"><input type="checkbox" name="autopay"><span>Auto-debit (never mark as overdue)</span></label>
     <div class="actions">
+      <button type="button" class="btn danger" data-action="remove" id="dialogDelete">Delete</button>
       <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary" id="dialogSave">Save</button>
     </div>
@@ -138,6 +166,8 @@
 </dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="sync.js"></script>
 <script src="app.js"></script>
+<script>document.getElementById("origin").textContent = location.origin;</script>
 </body>
 </html>
