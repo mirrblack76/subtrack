@@ -821,6 +821,23 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('storage', e => { if (e.key === LS_KEY) { state = load(); render(); Sync.changed(); } });
 
+/* ---------- Install ---------- */
+let installEvent = null;
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function paintInstall() {
+  $('#installCard').hidden = installed();
+  $('#installBtn').hidden = !installEvent;
+  $('#installHint').hidden = !!installEvent;
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; paintInstall(); });
+window.addEventListener('appinstalled', () => { installEvent = null; $('#installCard').hidden = true; toast('SubTrack installed'); });
+$('#installBtn').addEventListener('click', async () => {
+  await installEvent?.prompt();
+  installEvent = null;     // the browser allows one prompt per event
+  paintInstall();
+});
+paintInstall();
+
 /* ---------- Boot ---------- */
 $$('[data-nav]').forEach(nav => nav.innerHTML = PAGES.map(([r, i, label]) =>
   `<a href="#/${r}" data-route="${r}">${icon(i)}<span>${label}</span></a>`).join(''));

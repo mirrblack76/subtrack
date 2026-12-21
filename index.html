@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#060814">
 <title>SubTrack — Subscriptions Tracker</title>
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="styles.css">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("subtrack_theme")==="light"?"light":"dark"}catch{}</script>
 </head>
@@ -69,6 +71,11 @@
     <section id="page-insights" hidden></section>
 
     <section id="page-settings" hidden>
+      <div class="card" id="installCard">
+        <h2>Install app</h2>
+        <p class="muted" id="installHint">Use your browser menu: <strong>Install app</strong> or <strong>Add to Home screen</strong>. On iPhone, tap Share in Safari, then Add to Home Screen.</p>
+        <button class="btn primary" id="installBtn" hidden>Install SubTrack</button>
+      </div>
       <div class="card">
         <h2>Google Drive sync</h2>
         <p class="muted" id="driveStatus" role="status"></p>

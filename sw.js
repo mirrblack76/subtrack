@@ -1,5 +1,5 @@
-const CACHE = 'subtrack-v4';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './sync.js', './manifest.json'];
+const CACHE = 'subtrack-v5';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './sync.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   // Cache one by one so a single missing file does not abort the install.
