@@ -3,95 +3,53 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#060814">
 <title>SubTrack — Subscriptions Tracker</title>
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="styles.css">
-<script>try{const t=localStorage.getItem("subtrack_theme");if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("subtrack_theme")==="light"?"light":"dark"}catch{}</script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><path d="M4 6h16v15H4zM4 10h16M8 3v5M16 3v5"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h13v4M3 7v11a2 2 0 002 2h15V9H5a2 2 0 01-2-2zM16 14.500h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 018 0v4"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 017.5-2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M4 21h16"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-13h-7z"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 
 <div class="app">
-
-  <!-- Sidebar (desktop) -->
   <aside class="sidebar">
-    <div class="brand"><span class="logo"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg></span> SubTrack</div>
-    <nav class="nav">
-      <a href="#/dashboard" data-route="dashboard"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg> <span>Dashboard</span></a>
-      <a href="#/subscriptions" data-route="subscriptions"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg> <span>Subscriptions</span></a>
-      <a href="#/insights" data-route="insights"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg> <span>Insights</span></a>
-      <a href="#/settings" data-route="settings"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg> <span>Settings</span></a>
-    </nav>
-    <button class="btn primary add-btn" data-action="add"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add subscription</button>
+    <div class="brand"><span class="logo"><svg class="ic"><use href="#i-bolt"/></svg></span>SubTrack</div>
+    <nav class="nav" data-nav></nav>
+    <button class="btn primary" data-action="add"><svg class="ic"><use href="#i-plus"/></svg>Add subscription</button>
   </aside>
 
-  <!-- Main -->
   <main class="main" id="main" tabindex="-1">
-
-    <!-- DASHBOARD -->
-    <section class="page" id="page-dashboard" hidden>
-      <header class="page-head">
-        <h1>Dashboard</h1>
-        <p class="muted" id="dashSubtitle"></p>
-      </header>
-
-      <div id="dashEmpty" class="card empty" hidden>
-        <h2>Track your first subscription</h2>
-        <p>Add one to see your monthly spend and what's due next.</p>
-        <button class="btn primary" data-action="add">Add subscription</button>
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle"></h1>
+        <p class="muted" id="pageSub"></p>
       </div>
-
-      <div id="dashContent">
-        <div class="kpis">
-          <div class="kpi hero">
-            <span class="kpi-label">Monthly spend</span>
-            <span class="kpi-value" id="kpiMonthly">—</span>
-            <span class="kpi-sub" id="kpiMonthlySub"></span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label">Due in next 30 days</span>
-            <span class="kpi-value" id="kpiDue">—</span>
-            <span class="kpi-sub muted" id="kpiDueSub"></span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label">Yearly projection</span>
-            <span class="kpi-value" id="kpiYearly">—</span>
-            <span class="kpi-sub muted">At current prices</span>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head">
-              <h2>Upcoming, next 30 days</h2>
-              <span class="badge" id="upcomingBadge">0</span>
-            </div>
-            <ul class="rows" id="upcomingList"></ul>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>Spend by category</h2></div>
-            <div id="dashChart"></div>
-          </div>
-        </div>
+      <div class="tools">
+        <button class="icon-btn" data-action="search" aria-label="Search and commands" title="Search (Ctrl+K)"><svg class="ic"><use href="#i-search"/></svg></button>
+        <button class="icon-btn" data-action="privacy" id="privacyBtn" aria-label="Hide amounts" title="Hide amounts"><svg class="ic"><use href="#i-eye"/></svg></button>
+        <button class="lock-btn" data-action="lock" id="lockBtn"></button>
       </div>
-    </section>
+    </header>
 
-    <!-- SUBSCRIPTIONS -->
-    <section class="page" id="page-subscriptions" hidden>
-      <header class="page-head">
-        <h1>Subscriptions</h1>
-        <p class="muted">All your recurring payments in one place.</p>
-      </header>
+    <section id="page-dashboard"></section>
 
+    <section id="page-subscriptions" hidden>
       <div class="toolbar">
         <input type="search" id="search" placeholder="Search subscriptions…" aria-label="Search subscriptions">
         <select id="sortBy" aria-label="Sort by">
@@ -101,113 +59,85 @@
         </select>
         <select id="filterCat" aria-label="Filter by category"><option value="">All categories</option></select>
       </div>
-
       <div id="subsList" class="subs-grid"></div>
     </section>
 
-    <!-- INSIGHTS -->
-    <section class="page" id="page-insights" hidden>
-      <header class="page-head">
-        <h1>Insights</h1>
-        <p class="muted">Where your money goes.</p>
-      </header>
-      <div class="card" id="insightsBreakdown"></div>
-    </section>
+    <section id="page-calendar" hidden></section>
+    <section id="page-insights" hidden></section>
 
-    <!-- SETTINGS -->
-    <section class="page" id="page-settings" hidden>
-      <header class="page-head">
-        <h1>Settings</h1>
-        <p class="muted">Preferences & data.</p>
-      </header>
-
+    <section id="page-settings" hidden>
       <div class="card">
         <h2>Base currency</h2>
-        <p class="muted">All totals are converted to this currency.</p>
         <select id="baseCurrency" aria-label="Base currency"></select>
-        <p class="muted small" id="rateInfo"></p>
+        <p class="muted" id="rateInfo"></p>
       </div>
-
+      <div class="card">
+        <h2>Monthly budget</h2>
+        <form id="budgetForm" class="inline">
+          <input id="budgetInput" type="number" min="0" step="0.01" inputmode="decimal" aria-label="Monthly budget" placeholder="No budget set">
+          <button class="btn primary" data-locked>Save</button>
+        </form>
+      </div>
       <div class="card">
         <h2>Appearance</h2>
-        <select id="themeSelect" aria-label="Theme">
-          <option value="">Follow device</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
+        <select id="themeSelect" aria-label="Theme"><option value="dark">Neon dark</option><option value="light">Light</option></select>
       </div>
-
       <div class="card">
         <h2>Data</h2>
         <p class="muted">Data stays in this browser. Export a backup now and then.</p>
         <div class="row">
-          <button class="btn ghost" id="exportBtn">Export backup</button>
-          <button class="btn ghost" id="importBtn">Import backup</button>
+          <button class="btn ghost" data-action="backup">Export backup</button>
+          <button class="btn ghost" data-action="csv">Export CSV</button>
+          <button class="btn ghost" data-action="import" data-locked>Import backup</button>
           <input type="file" id="importFile" accept="application/json" hidden>
         </div>
-        <button class="btn danger" id="clearBtn">Clear all data</button>
+        <button class="btn danger" data-action="clear" data-locked>Clear all data</button>
       </div>
     </section>
-
   </main>
 </div>
 
-<!-- Bottom nav (mobile) -->
-<nav class="bottom-nav">
-  <a href="#/dashboard" data-route="dashboard"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
-  <a href="#/subscriptions" data-route="subscriptions"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span>Subs</span></a>
-  <a href="#/insights" data-route="insights"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span>Insights</span></a>
-  <a href="#/settings" data-route="settings"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg><span>Settings</span></a>
-</nav>
+<nav class="bottom-nav" data-nav></nav>
+<button class="fab" data-action="add" aria-label="Add subscription"><svg class="ic"><use href="#i-plus"/></svg></button>
 
-<button class="fab" data-action="add" aria-label="Add subscription"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
-
-<!-- Add/Edit modal -->
 <dialog id="subDialog" class="dialog" aria-labelledby="dialogTitle">
   <form id="subForm" method="dialog">
     <h2 id="dialogTitle">Add subscription</h2>
     <input type="hidden" name="id">
     <div class="presets" id="presets" aria-label="Quick fill"></div>
-    <label>Name
-      <input name="name" required placeholder="e.g. Netflix">
-    </label>
+    <label>Name<input name="name" required placeholder="e.g. Netflix"></label>
     <div class="two">
-      <label>Amount
-        <input name="amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00">
-      </label>
-      <label>Currency
-        <select name="currency" id="dialogCurrency"></select>
-      </label>
+      <label>Amount<input name="amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00"></label>
+      <label>Currency<select name="currency" id="dialogCurrency"></select></label>
     </div>
     <div class="two">
       <label>Billing cycle
         <select name="cycle">
-          <option value="monthly">Monthly</option>
-          <option value="yearly">Yearly</option>
-          <option value="weekly">Weekly</option>
-          <option value="daily">Daily</option>
+          <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+          <option value="weekly">Weekly</option><option value="daily">Daily</option>
         </select>
       </label>
-      <label>Next payment
-        <input name="startDate" type="date" required>
-      </label>
+      <label>Next payment<input name="startDate" type="date" required></label>
     </div>
-    <label>Category
-      <input name="category" list="catList" placeholder="Entertainment, Tools, …">
-      <datalist id="catList"></datalist>
-    </label>
-    <label>Notes
-      <textarea name="notes" rows="2"></textarea>
-    </label>
-    <div class="dialog-actions">
+    <label>Category<input name="category" list="catList" placeholder="Entertainment, Tools, …"><datalist id="catList"></datalist></label>
+    <label>Notes<textarea name="notes" rows="2"></textarea></label>
+    <div class="actions">
       <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary" id="dialogSave">Save</button>
     </div>
   </form>
 </dialog>
 
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="sheet" class="dialog" aria-label="Subscription details"><div class="sheet-body" id="sheetBody"></div></dialog>
 
+<dialog id="palette" class="dialog" aria-label="Search and commands">
+  <div class="sheet-body">
+    <input id="paletteInput" type="search" placeholder="Search a subscription or command…" aria-label="Search a subscription or command" autocomplete="off">
+    <ul class="rows" id="paletteList"></ul>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>
