@@ -1,4 +1,4 @@
-const CACHE = 'subtrack-v7';
+const CACHE = 'subtrack-v8';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './sync.js', './filelink.js',
   './manifest.json',
@@ -14,7 +14,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+    )
   );
   self.clients.claim();
 });

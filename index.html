@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#060814">
-<title>SubTrack — SuperApp</title>
+<meta name="theme-color" content="#050814">
+<title>SubTrack — Subscription Manager</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -15,6 +15,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
   <symbol id="i-cal" viewBox="0 0 24 24"><path d="M4 6h16v15H4zM4 10h16M8 3v5M16 3v5"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
@@ -28,12 +29,7 @@
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.5-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-13h-7z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M6 9a7 7 0 0111-2l3 3M18 15a7 7 0 01-11 2l-3-3"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7h15v13H4zM4 7V5h12v2M16 13h5"/><circle cx="16" cy="13" r="1"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 
@@ -82,13 +78,23 @@
 
     <section id="page-subscriptions" hidden>
       <div class="toolbar" id="subsToolbar">
-        <input type="search" id="search" placeholder="Search subscriptions…" aria-label="Search subscriptions">
+        <input type="search" id="search" placeholder="Search name, category, or notes…" aria-label="Search subscriptions">
         <select id="sortBy" aria-label="Sort by">
           <option value="next">Next payment</option>
-          <option value="name">Name</option>
+          <option value="name">Name (A–Z)</option>
           <option value="amount">Monthly cost (high → low)</option>
+          <option value="amount_asc">Monthly cost (low → high)</option>
+          <option value="updated">Recently updated</option>
         </select>
         <select id="filterCat" aria-label="Filter by category"><option value="">All categories</option></select>
+        <div class="view-toggle" role="group" aria-label="View mode">
+          <button type="button" class="icon-btn" id="viewGridBtn" data-action="viewmode" data-id="grid" aria-label="Grid view" aria-pressed="true">
+            <svg class="ic"><use href="#i-grid"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="viewListBtn" data-action="viewmode" data-id="list" aria-label="List view" aria-pressed="false">
+            <svg class="ic"><use href="#i-list"/></svg>
+          </button>
+        </div>
       </div>
       <div class="chips" id="chips"></div>
       <div id="subsList" class="subs-grid"></div>
@@ -102,29 +108,29 @@
         <h2>Data file</h2>
         <p class="muted" id="fileInfo"></p>
         <div class="row">
-          <button class="btn ghost" data-action="fileChange">Tukar fail…</button>
+          <button class="btn ghost" data-action="fileChange">Change file…</button>
           <button class="btn ghost" data-action="fileUnlink">Unlink</button>
         </div>
-        <p class="muted">Fail JSON pada peranti anda adalah storan utama. Setiap perubahan ditulis ke fail. localStorage hanya cache untuk boot lebih pantas.</p>
+        <p class="muted">A local JSON file on your device acts as the primary database. Every change is saved to it. Browser storage is only used as a fast boot cache.</p>
       </div>
 
       <div class="card safe-card">
         <div class="card-head">
           <div>
             <h2>Safe edit mode</h2>
-            <p class="muted">SubTrack read-only secara lalai. Unlock hanya bila perlu ubah data.</p>
+            <p class="muted">SubTrack stays read-only by default. Unlock editing only when you need to make changes.</p>
           </div>
           <span class="pill locked" id="lockPill">Read-only</span>
         </div>
         <div class="row">
           <button class="btn primary" data-action="lock" id="settingsLockBtn">Unlock editing</button>
-          <span class="muted">Auto-lock selepas 2 minit tidak aktif atau tab disembunyikan.</span>
+          <span class="muted">Auto-locks after 2 minutes of inactivity or when the tab is hidden.</span>
         </div>
       </div>
 
       <div class="card" id="installCard">
         <h2>Install app</h2>
-        <p class="muted" id="installHint">Guna menu pelayar: <strong>Install app</strong> atau <strong>Add to Home screen</strong>. Di iPhone, tap Share → Add to Home Screen.</p>
+        <p class="muted" id="installHint">Use your browser menu to select <strong>Install app</strong> or <strong>Add to Home screen</strong>. On iPhone, tap Share → Add to Home Screen.</p>
         <button class="btn primary" id="installBtn" hidden>Install SubTrack</button>
       </div>
 
@@ -139,12 +145,12 @@
           <details>
             <summary>How to get a client ID</summary>
             <ol class="muted">
-              <li>Buka console.cloud.google.com → cipta projek.</li>
-              <li>Enable Google Drive API.</li>
-              <li>Setup OAuth consent screen. Tambah Gmail anda sebagai test user.</li>
-              <li>Cipta OAuth client ID jenis Web application.</li>
-              <li>Authorised JavaScript origins: <code id="origin"></code></li>
-              <li>Copy client ID ke kotak atas.</li>
+              <li>Open <code>console.cloud.google.com</code> and create a project.</li>
+              <li>Enable the Google Drive API.</li>
+              <li>Configure the OAuth consent screen and add your Gmail as a test user.</li>
+              <li>Create an OAuth client ID of type <strong>Web application</strong>.</li>
+              <li>Add this authorised JavaScript origin: <code id="origin"></code></li>
+              <li>Paste the client ID into the field above.</li>
             </ol>
           </details>
         </div>
@@ -152,7 +158,7 @@
           <button class="btn primary" data-action="sync" id="syncNow">Sync now</button>
           <button class="btn ghost" data-action="disconnect">Disconnect</button>
         </div>
-        <p class="muted">Disimpan dalam appDataFolder tersembunyi di Drive anda. SubTrack tak boleh nampak fail lain.</p>
+        <p class="muted">Stored privately in your Drive's hidden <code>appDataFolder</code>. SubTrack cannot view any other files.</p>
       </div>
 
       <div class="card">
@@ -178,8 +184,8 @@
       </div>
 
       <div class="card">
-        <h2>Data</h2>
-        <p class="muted">Data utama dalam fail JSON. Import dan clear perlu edit mode.</p>
+        <h2>Data management</h2>
+        <p class="muted">Primary data lives in your linked JSON file. Importing or clearing requires edit mode.</p>
         <div class="row">
           <button class="btn ghost" data-action="backup">Export backup</button>
           <button class="btn ghost" data-action="csv">Export CSV</button>
@@ -191,7 +197,7 @@
 
       <div class="card">
         <h2>Trash</h2>
-        <p class="muted">Langganan yang dipadam kekal di sini sehingga anda kosongkan.</p>
+        <p class="muted">Deleted subscriptions stay here until you restore them or empty the trash.</p>
         <ul class="rows" id="trashList"></ul>
         <div class="row" id="trashActions">
           <button class="btn danger" data-action="emptytrash">Empty trash</button>
@@ -210,19 +216,19 @@
   <div class="sheet-body">
     <div class="dialog-head">
       <div>
-        <h2 id="fileGateTitle">Paut fail data untuk teruskan</h2>
-        <p class="muted">SubTrack simpan semua ke fail JSON pada peranti anda. localStorage hanya cache.</p>
+        <h2 id="fileGateTitle">Link a data file to continue</h2>
+        <p class="muted">SubTrack saves your subscriptions to a local JSON file on your device. Browser storage is only used as a cache.</p>
       </div>
     </div>
     <p class="muted" id="fileGateHint"></p>
     <div class="actions" id="fileGateActions">
-      <button class="btn primary" data-action="filepicknew">Pilih fail baru…</button>
-      <button class="btn ghost" data-action="filepickexisting">Buka fail sedia ada…</button>
+      <button class="btn primary" data-action="filepicknew">Create new file…</button>
+      <button class="btn ghost" data-action="filepickexisting">Open existing file…</button>
     </div>
-    <button class="btn ghost" data-action="fileresume" id="fileResumeBtn" hidden>Resume fail sebelumnya</button>
-    <button class="btn danger" data-action="filefallback" id="fileFallbackBtn" hidden>Teruskan tanpa fail (tidak selamat)</button>
-    <button class="btn ghost" data-action="fileclose" id="fileGateClose" hidden>Tutup</button>
-    <p class="muted">Setiap perubahan ditulis ke fail. Jika fail dipindah atau dipadam, anda akan diminta paut semula.</p>
+    <button class="btn ghost" data-action="fileresume" id="fileResumeBtn" hidden>Resume previous file</button>
+    <button class="btn danger" data-action="filefallback" id="fileFallbackBtn" hidden>Continue without file (browser storage only)</button>
+    <button class="btn ghost" data-action="fileclose" id="fileGateClose" hidden>Close</button>
+    <p class="muted">Every change is written directly to this file. If it is moved or deleted, you will be asked to link it again.</p>
   </div>
 </dialog>
 
@@ -231,7 +237,7 @@
     <div class="dialog-head">
       <div>
         <h2 id="dialogTitle">Add subscription</h2>
-        <p class="muted" id="dialogHint">Tiada perubahan disimpan sehingga tekan Save.</p>
+        <p class="muted" id="dialogHint">Changes are not saved until you press Save.</p>
       </div>
       <button type="button" class="icon-btn" data-close aria-label="Close">
         <svg class="ic"><use href="#i-x"/></svg>
@@ -268,13 +274,15 @@
       </label>
     </div>
 
+    <div class="form-preview" id="formPreview" hidden></div>
+
     <label>Category
       <input name="category" list="catList" placeholder="Entertainment, Tools, …">
       <datalist id="catList"></datalist>
     </label>
 
     <label>Notes
-      <textarea name="notes" rows="2"></textarea>
+      <textarea name="notes" rows="2" placeholder="Optional plan details, email, or reminder notes…"></textarea>
     </label>
 
     <label class="check">

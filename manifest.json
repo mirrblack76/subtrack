@@ -1,21 +1,43 @@
 {
   "id": "./",
-  "name": "SubTrack SuperApp — Subscriptions Tracker",
+  "name": "SubTrack \u2014 Subscription Manager",
   "short_name": "SubTrack",
-  "description": "Safe subscription tracking, budget health, calendar, insights and Drive sync.",
+  "description": "Subscription tracking, budget health, calendar reminders, spend insights, and private Google Drive sync.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#050714",
-  "theme_color": "#050714",
+  "background_color": "#050814",
+  "theme_color": "#050814",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Calendar", "url": "./#/calendar" },
-    { "name": "Subscriptions", "url": "./#/subscriptions" },
-    { "name": "Insights", "url": "./#/insights" }
+    {
+      "name": "Calendar",
+      "url": "./#/calendar"
+    },
+    {
+      "name": "Subscriptions",
+      "url": "./#/subscriptions"
+    },
+    {
+      "name": "Insights",
+      "url": "./#/insights"
+    }
   ]
 }

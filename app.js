@@ -1,13 +1,24 @@
-/* SubTrack SuperApp — hash router + FileLink + localStorage */
+/* SubTrack — hash router + FileLink + localStorage */
 const LS_KEY = 'subtrack_v3';
 const LEGACY_KEY = 'subtrack_v2';
-const BASE_CURRENCIES = ['MYR','USD','EUR','GBP','SGD','JPY','INR','AUD'];
-const CURRENCIES = ['USD','EUR','GBP','MYR','SGD','JPY','INR','AUD','CAD','CHF','CNY','KRW'];
-const COLORS = ['#22d3ee','#a78bfa','#f472b6','#34d399','#fbbf24','#60a5fa','#fb7185','#94a3b8'];
-const PRESETS = [['Netflix','Entertainment'],['Spotify','Music'],['YouTube Premium','Entertainment'],['iCloud+','Cloud'],['Internet','Utilities'],['Gym','Health']];
+const VIEW_KEY = 'subtrack_view_mode';
+const BASE_CURRENCIES = ['MYR', 'USD', 'EUR', 'GBP', 'SGD', 'JPY', 'INR', 'AUD'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'MYR', 'SGD', 'JPY', 'INR', 'AUD', 'CAD', 'CHF', 'CNY', 'KRW'];
+const COLORS = ['#22d3ee', '#a78bfa', '#fb7185', '#34d399', '#fbbf24', '#60a5fa', '#f472b6', '#94a3b8'];
+const PRESETS = [
+  ['Netflix', 'Entertainment'],
+  ['Spotify', 'Music'],
+  ['YouTube Premium', 'Entertainment'],
+  ['iCloud+', 'Cloud'],
+  ['Internet', 'Utilities'],
+  ['Gym', 'Health']
+];
 const PAGES = [
-  ['dashboard', 'home', 'Command'], ['subscriptions', 'list', 'Subs'], ['calendar', 'cal', 'Calendar'],
-  ['insights', 'chart', 'Insights'], ['settings', 'gear', 'Settings']
+  ['dashboard', 'home', 'Command'],
+  ['subscriptions', 'list', 'Subs'],
+  ['calendar', 'cal', 'Calendar'],
+  ['insights', 'chart', 'Insights'],
+  ['settings', 'gear', 'Settings']
 ];
 const LOCK_AFTER = 120000;
 const TRASH_MAX = 25;
@@ -16,14 +27,16 @@ const ACTIVITY_MAX = 80;
 let state = load();
 let unlocked = false;
 let lockTimer = 0;
-let calMonth = null, calDay = null;
+let calMonth = null;
+let calDay = null;
 let chip = 'all';
+let viewMode = (localStorage.getItem(VIEW_KEY) === 'list') ? 'list' : 'grid';
 let simulated = new Set();
 let formBaseline = '';
 let appStarted = false;
 let fileWriteFailing = false;
 
-const $  = (sel, root = document) => root.querySelector(sel);
+const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const icon = n => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
@@ -32,7 +45,7 @@ function uid() {
   return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function cloneState() {
   return JSON.parse(JSON.stringify(state));
@@ -49,7 +62,7 @@ function toast(msg, actionLabel, onAction) {
   ($$('dialog[open]').pop() || document.body).append(t);
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => t.classList.remove('show'), actionLabel ? 6000 : 2200);
+  t._timer = setTimeout(() => t.classList.remove('show'), actionLabel ? 6000 : 2400);
 }
 function fmt(amount, cur = state.base) {
   if (state.hide) return `${cur} ••••`;
@@ -76,7 +89,7 @@ function cleanSub(s) {
     name: s.name.slice(0, 120),
     amount: Math.max(0, +s.amount),
     currency: CURRENCIES.includes(s.currency) ? s.currency : 'MYR',
-    cycle: ['daily','weekly','monthly','yearly'].includes(s.cycle) ? s.cycle : 'monthly',
+    cycle: ['daily', 'weekly', 'monthly', 'yearly'].includes(s.cycle) ? s.cycle : 'monthly',
     startDate: String(s.startDate).slice(0, 10),
     category: String(s.category || 'Other').slice(0, 80),
     notes: String(s.notes || '').slice(0, 2000),
@@ -142,7 +155,7 @@ function load() {
 }
 function persist() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
-  catch { toast('Could not save — storage is full or blocked'); }
+  catch { toast('Could not save — browser storage is full or blocked.'); }
 }
 function save() {
   persist();
@@ -151,7 +164,7 @@ function save() {
       console.error('FileLink write failed', e);
       if (!fileWriteFailing) {
         fileWriteFailing = true;
-        toast('Could not save to linked file.', 'Re-link', async () => {
+        toast('Could not write to linked JSON file.', 'Re-link', async () => {
           await FileLink.unlink();
           showFileGate();
         });
@@ -160,7 +173,7 @@ function save() {
   }
   if (typeof Sync !== 'undefined') Sync.changed();
 }
-const touch = s => s.updatedAt = Date.now();
+const touch = s => { s.updatedAt = Date.now(); };
 function logActivity(type, label, subId = '') {
   state.activity = [{ id: uid(), type, label, at: Date.now(), subId }, ...state.activity].slice(0, ACTIVITY_MAX);
 }
@@ -190,20 +203,22 @@ async function fetchRates(force = false) {
       Object.assign(state, { rates: data.rates, ratesBase: base, ratesUpdatedAt: Date.now() });
       save();
     }
-  } catch (e) { console.warn('Rates fetch failed; using cache.', e); }
+  } catch (e) { console.warn('Exchange rate fetch failed; using cached rates.', e); }
 }
 function toBase(amount, cur) {
   if (cur === state.base) return amount;
   const rate = state.ratesBase === state.base && state.rates[cur];
   return rate ? amount / rate : null;
 }
+const monthlyEquivalent = (amount, cycle) =>
+  ({ daily: amount * 365 / 12, weekly: amount * 52 / 12, monthly: amount, yearly: amount / 12 }[cycle] || 0);
 const monthlyCost = s => monthlyEquivalent(toBase(s.amount, s.currency) ?? 0, s.cycle);
 const money = s => {
   const v = toBase(s.amount, s.currency);
   return v === null ? 'No rate yet' : fmt(v);
 };
 
-/* ---------- Date math ---------- */
+/* ---------- Date Math ---------- */
 function parseDate(str) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str || '');
   return m ? new Date(+m[1], m[2] - 1, +m[3]) : null;
@@ -211,7 +226,7 @@ function parseDate(str) {
 function isoDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-function startOfToday() { const d = new Date(); d.setHours(0,0,0,0); return d; }
+function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 function occurrence(start, cycle, n) {
   const d = new Date(start);
   if (cycle === 'daily') d.setDate(d.getDate() + n);
@@ -224,18 +239,10 @@ function occurrence(start, cycle, n) {
   }
   return d;
 }
-function nextPayment(startDate, cycle) {
-  const start = parseDate(startDate), today = startOfToday();
-  let n = 0, d = start;
-  while (d < today) d = occurrence(start, cycle, ++n);
-  return d;
-}
-function monthlyEquivalent(amount, cycle) {
-  return { daily: amount * 365 / 12, weekly: amount * 52 / 12, monthly: amount, yearly: amount / 12 }[cycle] || 0;
-}
 function daysUntil(date) { return Math.round((date - startOfToday()) / 86400000); }
 const dueLabel = d => d < 0 ? `${-d} day${d === -1 ? '' : 's'} overdue` : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : `in ${d} days`;
 const shortDate = d => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const avatar = name => {
   const hue = [...name].reduce((h, c) => h + c.charCodeAt(0) * 7, 0) % 360;
   return `<span class="avatar" style="--h:${hue}" aria-hidden="true">${escapeHtml([...name][0]?.toUpperCase() || '?')}</span>`;
@@ -259,12 +266,11 @@ function occurrencesBetween(s, from, to) {
   }
   return out;
 }
-const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const monthlyTotal = () => active().reduce((t, s) => t + monthlyCost(s), 0);
 const budgetInBase = () => state.budget ? toBase(state.budget, state.budgetCur) : 0;
 function categoryTotals() {
   const by = {};
-  active().forEach(s => by[s.category] = (by[s.category] || 0) + monthlyCost(s));
+  active().forEach(s => { by[s.category] = (by[s.category] || 0) + monthlyCost(s); });
   return Object.entries(by).sort((a, b) => b[1] - a[1]);
 }
 const paidToday = s => s.history.some(h => h.on === isoDate(new Date()));
@@ -282,15 +288,15 @@ function markPaid(id) {
   const next = nextDue(s);
   if (paidToday(s) && daysUntil(next) > 0 &&
       !confirm(`${s.name} was already marked paid today. Also mark ${shortDate(next)} as paid?`)) return;
-  applyChange(`${s.name} paid ✓`, () => {
+  applyChange(`${s.name} marked paid`, () => {
     payOne(s);
-    logActivity('payment', `${s.name} paid`, s.id);
+    logActivity('payment', `${s.name} marked paid`, s.id);
   });
 }
 function payAllDue() {
   const list = active().filter(s => daysUntil(nextDue(s)) <= 0);
-  if (!list.length) return toast('Nothing due');
-  if (!confirm(`Mark every payment due up to today as paid (${list.length} subscription${list.length === 1 ? '' : 's'})?`)) return;
+  if (!list.length) return toast('Nothing is due right now.');
+  if (!confirm(`Mark all payments due up to today as paid (${list.length} subscription${list.length === 1 ? '' : 's'})?`)) return;
   applyChange('All due payments marked paid', () => {
     list.forEach(s => { while (daysUntil(nextDue(s)) <= 0) payOne(s); });
     logActivity('payment', `${list.length} payment${list.length === 1 ? '' : 's'} marked paid`);
@@ -322,7 +328,7 @@ function deleteSub(id) {
 function restoreTrash(id) {
   const entry = state.trash.find(t => t.sub.id === id);
   if (!entry) return;
-  if (byId(id)) return toast('A subscription with this ID already exists');
+  if (byId(id)) return toast('A subscription with this ID already exists.');
   applyChange(`${entry.sub.name} restored`, () => {
     state.trash = state.trash.filter(t => t !== entry);
     delete state.deleted[id];
@@ -332,7 +338,7 @@ function restoreTrash(id) {
   });
 }
 
-/* ---------- Edit lock ---------- */
+/* ---------- Safe Edit Mode ---------- */
 function isFormDirty() {
   const dlg = $('#subDialog');
   if (!dlg?.open) return false;
@@ -340,7 +346,7 @@ function isFormDirty() {
 }
 function setLock(open) {
   if (!open && isFormDirty()) {
-    toast('Unsaved changes — save or cancel the form first');
+    toast('Unsaved changes — save or cancel the form first.');
     if (unlocked) lockTimer = setTimeout(() => setLock(false), LOCK_AFTER);
     return false;
   }
@@ -348,7 +354,7 @@ function setLock(open) {
   clearTimeout(lockTimer);
   if (open) {
     lockTimer = setTimeout(() => {
-      if (setLock(false)) toast('Editing locked again');
+      if (setLock(false)) toast('Editing auto-locked.');
     }, LOCK_AFTER);
   }
   if (!open && $('#subDialog').open) closeSubDialog(true);
@@ -382,7 +388,7 @@ function requireUnlock(label = 'make changes') {
 }
 function withUnlock(label, fn) {
   if (unlocked) return fn();
-  toast(`Read-only. Unlock to ${label}.`, 'Unlock', () => {
+  toast(`Read-only mode. Unlock to ${label}.`, 'Unlock', () => {
     if (setLock(true)) fn();
   });
 }
@@ -391,7 +397,7 @@ function withUnlock(label, fn) {
   if (unlocked && !e.target.closest('#lockBtn')) {
     clearTimeout(lockTimer);
     lockTimer = setTimeout(() => {
-      if (setLock(false)) toast('Editing locked again');
+      if (setLock(false)) toast('Editing auto-locked.');
     }, LOCK_AFTER);
   }
 }, true));
@@ -402,6 +408,52 @@ window.addEventListener('beforeunload', e => {
   if (isFormDirty()) { e.preventDefault(); e.returnValue = ''; }
 });
 
+/* ---------- SVG Charts ---------- */
+function renderDonutSVG(entries, total) {
+  const size = 170, r = 60, cx = 85, cy = 85, circ = 2 * Math.PI * r;
+  let offset = 0;
+  const segments = entries.map(([k, v], i) => {
+    const frac = total > 0 ? v / total : 0;
+    const len = frac * circ;
+    const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${COLORS[i % COLORS.length]}" stroke-width="20" stroke-dasharray="${len} ${circ}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})"><title>${escapeHtml(k)}: ${fmt(v)}</title></circle>`;
+    offset += len;
+    return seg;
+  }).join('');
+  return `
+    <div class="donut-wrap">
+      <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Category spend breakdown">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--soft)" stroke-width="20"/>
+        ${segments}
+        <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="var(--muted)" font-size="11">Monthly</text>
+        <text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="800">${escapeHtml(state.hide ? '••••' : fmt(total))}</text>
+      </svg>
+      <ul class="donut-legend">
+        ${entries.map(([k, v], i) => `<li>
+          <span class="donut-swatch" style="background:${COLORS[i % COLORS.length]}"></span>
+          <span>${escapeHtml(k)}</span>
+          <span class="val">${fmt(v)} <small class="muted">${total ? Math.round(v / total * 100) : 0}%</small></span>
+        </li>`).join('')}
+      </ul>
+    </div>`;
+}
+
+function renderTrendSVG(trend) {
+  const max = Math.max(1, ...trend.map(t => t.value));
+  const w = 420, h = 175, padB = 28, padT = 18, barW = 36;
+  const step = (w - 40) / trend.length;
+  const bars = trend.map((t, i) => {
+    const x = 20 + i * step + (step - barW) / 2;
+    const bh = Math.max(4, ((h - padB - padT) * t.value) / max);
+    const y = h - padB - bh;
+    return `
+      <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="8" fill="${COLORS[i % COLORS.length]}" opacity="0.9">
+        <title>${t.label}: ${fmt(t.value)}</title>
+      </rect>
+      <text x="${x + barW / 2}" y="${h - 8}" text-anchor="middle" fill="var(--muted)" font-size="11">${t.label}</text>`;
+  }).join('');
+  return `<svg class="trend-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="6-month payment trend">${bars}</svg>`;
+}
+
 /* ---------- Router ---------- */
 function currentRoute() {
   const h = location.hash.replace('#/', '');
@@ -410,14 +462,17 @@ function currentRoute() {
 function render() {
   const route = currentRoute();
   const titles = {
-    dashboard: 'Command centre', subscriptions: 'Subscriptions',
-    calendar: 'Calendar', insights: 'Insights', settings: 'Settings'
+    dashboard: 'Command centre',
+    subscriptions: 'Subscriptions',
+    calendar: 'Calendar',
+    insights: 'Insights',
+    settings: 'Settings'
   };
   document.title = `${titles[route]} — SubTrack`;
   $('#pageTitle').textContent = titles[route];
   const missing = active().filter(s => toBase(s.amount, s.currency) === null).length;
   const baseText = missing
-    ? `${missing} left out of totals: no exchange rate yet`
+    ? `${missing} subscription${missing === 1 ? '' : 's'} excluded from totals: exchange rate unavailable`
     : new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   $('#pageSub').textContent = unlocked ? `${baseText} · Editing enabled` : baseText;
   PAGES.forEach(([r]) => { const page = $(`#page-${r}`); if (page) page.hidden = r !== route; });
@@ -430,14 +485,19 @@ function render() {
   const privacy = $('#privacyBtn');
   if (privacy) privacy.classList.toggle('on', state.hide);
   const late = overdue().length;
-  $$('[data-nav] a[data-route="subscriptions"]').forEach(a => a.dataset.badge = late || '');
+  $$('[data-nav] a[data-route="subscriptions"]').forEach(a => { a.dataset.badge = late || ''; });
   paintSync();
-  ({ dashboard: renderDashboard, subscriptions: renderSubscriptions, calendar: renderCalendar,
-     insights: renderInsights, settings: renderSettings })[route]();
+  ({
+    dashboard: renderDashboard,
+    subscriptions: renderSubscriptions,
+    calendar: renderCalendar,
+    insights: renderInsights,
+    settings: renderSettings
+  })[route]();
   if ($('#sheet').open) refreshSheet($('#sheet').dataset.id);
 }
 
-/* ---------- Home ---------- */
+/* ---------- Command Centre ---------- */
 const payButton = (s, cls = 'btn mini pay') =>
   `<button class="${cls}" data-action="pay" data-id="${s.id}" aria-label="Mark ${escapeHtml(s.name)} paid">✓ Paid</button>`;
 
@@ -446,8 +506,10 @@ function dueRow(s, date) {
   return `<li class="due-row" data-swipe="${s.id}">
     <button class="row-btn" data-action="view" data-id="${s.id}">
       ${avatar(s.name)}
-      <span class="grow"><strong>${escapeHtml(s.name)}</strong>
-      <span class="muted">${shortDate(date)} · <span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span></span></span>
+      <span class="grow">
+        <strong>${escapeHtml(s.name)}</strong>
+        <span class="muted">${shortDate(date)} · <span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span></span>
+      </span>
       <strong class="end">${money(s)}</strong>
     </button>
     ${payButton(s)}
@@ -470,21 +532,20 @@ function renderDashboard() {
   const month = isoDate(today).slice(0, 7);
   const paid = state.subs.flatMap(s => s.history).filter(h => h.on.startsWith(month))
     .reduce((t, h) => t + (toBase(h.amount, h.currency) ?? 0), 0);
-  const pct = budget ? monthly / budget * 100 : 0;
+  const pct = budget ? (monthly / budget) * 100 : 0;
   const dueNow = upcoming.filter(([, d]) => daysUntil(d) <= 0).length;
   const late = upcoming.filter(([, d]) => daysUntil(d) < 0).length;
   const cats = categoryTotals().slice(0, 4);
   const maxCat = cats[0]?.[1] || 1;
-  const acts = state.activity.slice(0, 5);
-
+  const acts = state.activity.slice(0, 6);
   const tile = (action, ic, label) =>
     `<button class="tile" data-action="${action}">${icon(ic)}<span>${label}</span></button>`;
 
   page.innerHTML = `
     ${dueNow ? `<div class="card alert">
-      <span><strong>${dueNow} to pay ${late ? `· ${late} overdue` : 'today'}</strong><br>
-      <span class="muted">Tap ✓ Paid, atau swipe row ke kanan. Pembayaran boleh undo.</span></span>
-      <button class="btn primary" data-action="payall">Pay all</button>
+      <span><strong>${dueNow} payment${dueNow === 1 ? '' : 's'} due ${late ? `(${late} overdue)` : 'today'}</strong><br>
+      <span class="muted">Tap ✓ Paid or swipe a row right on touch devices. Payments can be undone.</span></span>
+      <button class="btn primary" data-action="payall">Pay all due</button>
     </div>` : ''}
 
     <div class="hero-grid">
@@ -492,31 +553,38 @@ function renderDashboard() {
         <div>
           <span class="muted">Monthly spend</span>
           <div class="big-num">${fmt(monthly)}</div>
-          <span class="muted">${fmt(monthly * 12)} a year · ${active().length} active</span>
+          <span class="muted">${fmt(monthly * 12)}/year · ${fmt(monthly / 30.4375)}/day · ${active().length} active</span>
         </div>
-        <a class="gauge ${pct > 100 ? 'over' : ''}" href="#/settings" style="--p:${Math.min(pct, 100)}" aria-label="Budget">
+        <a class="gauge ${pct > 100 ? 'over' : ''}" href="#/settings" style="--p:${Math.min(pct, 100)}" aria-label="Budget health">
           <span><strong>${budget ? Math.round(pct) + '%' : 'Set'}</strong><small>${budget ? 'of budget' : 'budget'}</small></span>
         </a>
       </div>
 
       <div class="card kpi-card">
-        <div class="kpi"><span class="muted">To pay · 30 days</span><strong>${fmt(due)}</strong></div>
-        <div class="kpi"><span class="muted">Paid this month</span><strong>${fmt(paid)}</strong></div>
-        <div class="kpi"><span class="muted">Active subscriptions</span><strong>${active().length}</strong></div>
+        <div class="kpi"><span class="muted">Due · next 30 days</span><strong>${fmt(due)}</strong></div>
+        <div class="kpi"><span class="muted">Paid this month</span><strong class="ok-txt">${fmt(paid)}</strong></div>
+        <div class="kpi"><span class="muted">Active plans</span><strong>${active().length}</strong></div>
         <div class="kpi"><span class="muted">Overdue</span><strong class="${late ? 'due' : ''}">${late}</strong></div>
       </div>
     </div>
 
     <div class="tiles">
-      ${tile('add', 'plus', 'Add')}${tile('search', 'search', 'Search')}${tile('ics', 'bell', 'Reminders')}
-      ${tile('privacy', 'eye', state.hide ? 'Show' : 'Hide')}${tile('csv', 'down', 'CSV')}${tile('backup', 'shield', 'Backup')}
+      ${tile('add', 'plus', 'Add')}
+      ${tile('search', 'search', 'Search')}
+      ${tile('ics', 'bell', 'Reminders')}
+      ${tile('privacy', 'eye', state.hide ? 'Show' : 'Hide')}
+      ${tile('csv', 'down', 'CSV')}
+      ${tile('backup', 'shield', 'Backup')}
     </div>
 
     <div class="dash-grid">
       <div class="card">
         <div class="card-head"><h2>Next up</h2><a class="link" href="#/calendar">Open calendar</a></div>
-        ${upcoming.length ? `<ul class="rows">${upcoming.slice(0, 8).map(([s, d]) => dueRow(s, d)).join('')}</ul>`
-          : `<div class="empty">${state.subs.length ? 'Nothing due in the next 30 days.' : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first one</button>'}</div>`}
+        ${upcoming.length
+          ? `<ul class="rows">${upcoming.slice(0, 8).map(([s, d]) => dueRow(s, d)).join('')}</ul>`
+          : `<div class="empty">${state.subs.length
+              ? 'No payments due in the next 30 days.'
+              : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first subscription</button>'}</div>`}
       </div>
 
       <div class="card">
@@ -525,16 +593,16 @@ function renderDashboard() {
           ? `<div class="big-num small">${Math.round(pct)}%</div>
              <div class="progress ${pct > 100 ? 'over' : ''}"><span style="width:${Math.min(pct, 100)}%"></span></div>
              <p class="muted">${pct > 100
-               ? `${fmt(monthly - budget)} over budget this month.`
-               : `${fmt(Math.max(0, budget - monthly))} left before budget.`}</p>`
-          : `<p class="muted">No monthly budget set yet.</p>
-             <a class="btn ghost" href="#/settings">Set a budget</a>`}
+               ? `${fmt(monthly - budget)} over your monthly budget.`
+               : `${fmt(Math.max(0, budget - monthly))} remaining in your monthly budget.`}</p>`
+          : `<p class="muted">Set a monthly budget to track spend health and overspend alerts.</p>
+             <div class="row"><a class="btn ghost" href="#/settings">Set a budget</a></div>`}
       </div>
     </div>
 
     <div class="dash-grid">
       <div class="card">
-        <h2>Top categories</h2>
+        <div class="card-head"><h2>Top categories</h2><a class="link" href="#/insights">View insights</a></div>
         ${cats.length ? `<ul class="bars">${cats.map(([k, v], i) => `<li>
           <div class="bar-head"><span>${escapeHtml(k)}</span>
           <span>${fmt(v)} <span class="muted">${monthly ? Math.round(v / monthly * 100) : 0}%</span></span></div>
@@ -547,7 +615,7 @@ function renderDashboard() {
         ${acts.length ? `<ul class="feed">${acts.map(a => `<li>
           <span class="feed-dot ${escapeHtml(a.type)}"></span>
           <div><strong>${escapeHtml(a.label)}</strong><small>${new Date(a.at).toLocaleString()}</small></div>
-        </li>`).join('')}</ul>` : '<p class="muted">Activity from edits and payments will appear here.</p>'}
+        </li>`).join('')}</ul>` : '<p class="muted">Edits and payment updates will appear here.</p>'}
       </div>
     </div>`;
 }
@@ -559,38 +627,101 @@ function renderSubscriptions() {
   const cat = cats.includes(filter.value) ? filter.value : '';
   filter.innerHTML = `<option value="">All categories</option>` +
     cats.map(c => `<option ${c === cat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+
+  $('#viewGridBtn')?.setAttribute('aria-pressed', viewMode === 'grid');
+  $('#viewListBtn')?.setAttribute('aria-pressed', viewMode === 'list');
+
   const q = $('#search').value.trim().toLowerCase();
   const sort = $('#sortBy').value;
-  const list = state.subs.filter(s => (!q || s.name.toLowerCase().includes(q)) && (!cat || s.category === cat));
+  const list = state.subs.filter(s => {
+    const matchText = !q ||
+      s.name.toLowerCase().includes(q) ||
+      s.category.toLowerCase().includes(q) ||
+      s.notes.toLowerCase().includes(q);
+    return matchText && (!cat || s.category === cat);
+  });
+
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
   if (sort === 'amount') list.sort((a, b) => monthlyCost(b) - monthlyCost(a));
+  if (sort === 'amount_asc') list.sort((a, b) => monthlyCost(a) - monthlyCost(b));
+  if (sort === 'updated') list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   if (sort === 'next') list.sort((a, b) => a.paused - b.paused || nextDue(a) - nextDue(b));
 
-  const chips = [['all', 'All'], ['overdue', 'Overdue'], ['week', 'Next 7 days'], ['paused', 'Paused']];
+  const chips = [
+    ['all', 'All'],
+    ['overdue', 'Overdue'],
+    ['week', 'Next 7 days'],
+    ['autopay', 'Auto-debit'],
+    ['paused', 'Paused']
+  ];
   const match = {
     all: () => true,
     overdue: s => !s.paused && daysUntil(nextDue(s)) < 0,
     week: s => !s.paused && daysUntil(nextDue(s)) <= 7,
+    autopay: s => !s.paused && s.autopay,
     paused: s => s.paused
   };
-  const shown = list.filter(match[chip]);
+  const shown = list.filter(match[chip] || match.all);
   $('#chips').innerHTML = chips.map(([k, label]) =>
     `<button data-action="chip" data-id="${k}" aria-pressed="${chip === k}">${label} <span>${state.subs.filter(match[k]).length}</span></button>`).join('');
+
   const toolbar = $('#subsToolbar');
   if (toolbar) toolbar.hidden = $('#chips').hidden = !state.subs.length;
 
-  $('#subsList').innerHTML = shown.length ? shown.map(s => {
+  const container = $('#subsList');
+  if (!shown.length) {
+    container.className = 'subs-grid';
+    container.innerHTML = `<div class="card empty full">${state.subs.length
+      ? 'No subscriptions match your filters.<br><button class="btn ghost" data-action="reset">Reset filters</button>'
+      : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first subscription</button>'}</div>`;
+    return;
+  }
+
+  if (viewMode === 'list') {
+    container.className = 'card table-wrap';
+    container.innerHTML = `<table class="subs-table">
+      <thead>
+        <tr>
+          <th>Subscription</th><th>Category</th><th>Cycle</th>
+          <th class="num">Monthly eq.</th><th>Next payment</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${shown.map(s => {
+          const next = nextDue(s), d = daysUntil(next);
+          return `<tr>
+            <td>
+              <button class="row-btn" style="padding:0" data-action="view" data-id="${s.id}">
+                <span class="name-cell">${avatar(s.name)}<strong>${escapeHtml(s.name)}</strong></span>
+              </button>
+            </td>
+            <td><span class="pill cat">${escapeHtml(s.category)}</span></td>
+            <td>${escapeHtml(s.cycle)}</td>
+            <td class="num"><strong>${fmt(monthlyCost(s))}</strong></td>
+            <td>${s.paused ? '<span class="muted">Paused</span>' : `<span class="${d <= 3 ? 'due' : ''}">${shortDate(next)} · ${dueLabel(d)}</span>`}</td>
+            <td class="num">${s.paused ? '' : payButton(s)}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>`;
+    return;
+  }
+
+  container.className = 'subs-grid';
+  container.innerHTML = shown.map(s => {
     const next = nextDue(s), d = daysUntil(next);
     return `
       <article class="sub-card ${s.paused ? 'paused' : ''} ${!s.paused && d < 0 ? 'late' : ''}" ${s.paused ? '' : `data-swipe="${s.id}"`}>
         <button class="row-btn" data-action="view" data-id="${s.id}">
           ${avatar(s.name)}
-          <span class="grow"><strong>${escapeHtml(s.name)}</strong>
-          <span class="muted">${escapeHtml(s.category)}${s.autopay ? ' · Auto-debit' : ''}</span></span>
+          <span class="grow">
+            <strong>${escapeHtml(s.name)}</strong>
+            <span class="muted">${escapeHtml(s.category)}${s.autopay ? ' · Auto-debit' : ''}</span>
+          </span>
           ${paidToday(s) ? '<span class="paid-tag">Paid ✓</span>' : ''}
         </button>
 
-        <div class="stat">${money(s)} <span class="muted">/ ${{daily:'day',weekly:'week',monthly:'month',yearly:'year'}[s.cycle]}</span></div>
+        <div class="stat">${money(s)} <span class="muted">/ ${{ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' }[s.cycle]}</span></div>
 
         <div class="sub-meta">
           ${s.paused ? '<span>Paused</span>'
@@ -610,11 +741,9 @@ function renderSubscriptions() {
             <button class="btn ghost" data-action="duplicate" data-id="${s.id}">Copy</button>
             <button class="btn ghost" data-action="pause" data-id="${s.id}">${s.paused ? 'Resume' : 'Pause'}</button>
             <button class="btn danger" data-action="delete" data-id="${s.id}">Delete</button>
-          </div>` : `<div class="locked-note">Read-only · unlock editing to change</div>`}
+          </div>` : `<div class="locked-note">Read-only · unlock editing to modify</div>`}
       </article>`;
-  }).join('') : `<div class="card empty full">${state.subs.length
-    ? 'Nothing matches.<br><button class="btn ghost" data-action="reset">Show all</button>'
-    : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first one</button>'}</div>`;
+  }).join('');
 }
 
 /* ---------- Calendar ---------- */
@@ -630,38 +759,46 @@ function renderCalendar() {
   const total = Object.values(days).flat().reduce((t, s) => t + (toBase(s.amount, s.currency) ?? 0), 0);
   const blanks = (calMonth.getDay() + 6) % 7;
 
-  let cells = ['Mo','Tu','We','Th','Fr','Sa','Su'].map(d => `<span class="dow">${d}</span>`).join('') + '<span></span>'.repeat(blanks);
+  let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span class="dow">${d}</span>`).join('') + '<span></span>'.repeat(blanks);
   for (let i = 1; i <= last.getDate(); i++) {
     const list = days[i] || [];
     cells += `<button class="day ${i === calDay ? 'sel' : ''} ${isThisMonth && i === today.getDate() ? 'today' : ''}"
-      data-action="day" data-day="${i}" aria-label="${i}, ${list.length} payments" aria-pressed="${i === calDay}">
+      data-action="day" data-day="${i}" aria-label="${i}, ${list.length} payment${list.length === 1 ? '' : 's'}" aria-pressed="${i === calDay}">
       ${i}<span class="dots">${list.slice(0, 3).map(() => '<i></i>').join('')}</span></button>`;
   }
 
   const chosen = days[calDay] || [];
+  const chosenSum = chosen.reduce((t, s) => t + (toBase(s.amount, s.currency) ?? 0), 0);
   $('#page-calendar').innerHTML = `
     <div class="card">
       <div class="cal-head">
         <button class="icon-btn" data-action="month" data-step="-1" aria-label="Previous month">‹</button>
-        <div><h2>${calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><span class="muted">${fmt(total)} scheduled</span></div>
+        <div class="cal-head-mid">
+          <h2>${calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+          <span class="muted">${fmt(total)} scheduled this month</span>
+        </div>
+        <button class="btn ghost mini" data-action="caltoday">Today</button>
         <button class="icon-btn" data-action="month" data-step="1" aria-label="Next month">›</button>
       </div>
       <div class="cal">${cells}</div>
     </div>
 
     <div class="card">
-      <h2>${shortDate(new Date(y, m, calDay))}</h2>
+      <div class="card-head">
+        <h2>${shortDate(new Date(y, m, calDay))}</h2>
+        ${chosen.length ? `<span class="muted">${fmt(chosenSum)} total</span>` : ''}
+      </div>
       ${chosen.length ? `<ul class="rows">${chosen.map(s => `<li class="due-row">
         <button class="row-btn" data-action="view" data-id="${s.id}">
           ${avatar(s.name)}<strong class="grow">${escapeHtml(s.name)}</strong><strong class="end">${money(s)}</strong>
         </button>${payButton(s)}
-      </li>`).join('')}</ul>` : '<p class="muted">No payments on this day.</p>'}
+      </li>`).join('')}</ul>` : '<p class="muted">No payments scheduled on this day.</p>'}
     </div>
 
-    <button class="btn ghost" data-action="ics">${icon('bell')}Add reminders to my calendar app</button>`;
+    <button class="btn ghost" data-action="ics">${icon('bell')}Export calendar reminders (.ics)</button>`;
 }
 
-/* ---------- Insights + savings simulator ---------- */
+/* ---------- Insights & Savings Simulator ---------- */
 function spendHistory() {
   const map = {};
   state.subs.forEach(s => s.history.forEach(h => {
@@ -682,46 +819,48 @@ function spendHistory() {
 
 function renderInsights() {
   const entries = categoryTotals();
-  const total = monthlyTotal(), max = entries[0]?.[1] || 1;
+  const total = monthlyTotal();
   const list = active().sort((a, b) => monthlyCost(b) - monthlyCost(a));
   const saved = list.filter(s => simulated.has(s.id)).reduce((t, s) => t + monthlyCost(s), 0);
   const trend = spendHistory();
-  const maxTrend = Math.max(1, ...trend.map(t => t.value));
 
   $('#page-insights').innerHTML = !list.length
-    ? '<div class="card empty">No data yet.<br><button class="btn primary" data-action="add">Add subscription</button></div>'
+    ? '<div class="card empty">No data yet.<br><button class="btn primary" data-action="add">Add a subscription</button></div>'
     : `
     <div class="dash-grid">
       <div class="card">
-        <h2>Monthly cost by category</h2>
-        <ul class="bars">${entries.map(([k, v], i) => `<li>
-          <div class="bar-head"><span>${escapeHtml(k)}</span>
-          <span>${fmt(v)} <span class="muted">${total ? Math.round(v / total * 100) : 0}%</span></span></div>
-          <div class="track"><div style="width:${v / max * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div>
-        </li>`).join('')}</ul>
+        <h2>Spend by category</h2>
+        ${renderDonutSVG(entries, total)}
       </div>
 
       <div class="card">
-        <h2>Payment trend</h2>
-        <ul class="bars">${trend.map((t, i) => `<li>
-          <div class="bar-head"><span>${t.label}</span><span>${fmt(t.value)}</span></div>
-          <div class="track"><div style="width:${t.value / maxTrend * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div>
-        </li>`).join('')}</ul>
+        <h2>6-month payment trend</h2>
+        ${renderTrendSVG(trend)}
+        <p class="muted">Based on payments you have marked as paid.</p>
       </div>
     </div>
 
     <div class="card">
-      <h2>Savings simulator</h2>
-      <p class="muted">Tick what you might cancel. Nothing is changed.</p>
+      <div class="card-head">
+        <div>
+          <h2>Savings simulator</h2>
+          <p class="muted">Check plans you are considering cancelling. No actual data is changed.</p>
+        </div>
+        ${simulated.size ? `<button class="btn ghost mini" data-action="clearsim">Clear selection</button>` : ''}
+      </div>
       <ul class="rows">${list.map(s => `<li><label class="check">
         <input type="checkbox" data-sim="${s.id}" ${simulated.has(s.id) ? 'checked' : ''}>
-        <span class="grow">${escapeHtml(s.name)}</span><span>${fmt(monthlyCost(s))}/mo</span>
+        <span class="grow">${escapeHtml(s.name)}</span>
+        <span>${fmt(monthlyCost(s))}/mo</span>
       </label></li>`).join('')}</ul>
-      <div class="result">You would save <strong>${fmt(saved * 12)}</strong> a year</div>
+      <div class="result">
+        <span>Monthly savings: <strong>${fmt(saved)}</strong></span>
+        <span>Yearly savings: <strong>${fmt(saved * 12)}</strong></span>
+      </div>
     </div>
 
     <div class="card">
-      <h2>Top subscriptions</h2>
+      <h2>Highest monthly costs</h2>
       <ul class="rows">${list.slice(0, 8).map(s => `<li class="due-row">
         <button class="row-btn" data-action="view" data-id="${s.id}">
           ${avatar(s.name)}<span class="grow"><strong>${escapeHtml(s.name)}</strong>
@@ -741,7 +880,7 @@ function renderSettings() {
   const input = $('#budgetInput'), b = budgetInBase();
   input.value = state.hide || !b ? '' : +b.toFixed(2);
   input.disabled = !unlocked;
-  input.placeholder = unlocked ? `Amount in ${state.base}` : 'Unlock to change';
+  input.placeholder = unlocked ? `Amount in ${state.base}` : 'Unlock editing to change';
   $('#themeSelect').value = document.documentElement.dataset.theme || 'dark';
   renderDrive();
   renderTrash();
@@ -767,17 +906,17 @@ function renderFileInfo() {
   const el = $('#fileInfo');
   if (!el) return;
   if (typeof FileLink === 'undefined') {
-    el.textContent = 'FileLink tidak tersedia.';
+    el.textContent = 'FileLink module is unavailable.';
   } else if (!FileLink.supported) {
-    el.textContent = 'Pelayar tidak menyokong pautan fail. Data disimpan dalam localStorage sahaja.';
+    el.textContent = 'Your browser does not support linking local files. Data is saved in browser storage only.';
   } else if (FileLink.linked) {
-    el.textContent = `Fail dipaut: ${FileLink.name}` + (fileWriteFailing ? ' (AMARAN: tulis gagal)' : '');
+    el.textContent = `Linked file: ${FileLink.name}` + (fileWriteFailing ? ' (WARNING: last write failed)' : '');
   } else {
-    el.textContent = 'Tiada fail dipaut.';
+    el.textContent = 'No local JSON file linked.';
   }
 }
 
-/* ---------- Detail sheet ---------- */
+/* ---------- Detail Sheet ---------- */
 function openSheet(id) {
   const dlg = $('#sheet');
   dlg.dataset.id = id;
@@ -801,14 +940,15 @@ function refreshSheet(id, force = false) {
 
     <dl>
       <dt>Billed</dt><dd>${fmt(s.amount, s.currency)} · ${s.cycle}</dd>
-      <dt>Per year</dt><dd>${fmt(monthlyCost(s) * 12)}</dd>
+      <dt>Monthly equivalent</dt><dd>${fmt(monthlyCost(s))}</dd>
+      <dt>Annual equivalent</dt><dd>${fmt(monthlyCost(s) * 12)}</dd>
       ${s.paused ? '' : `<dt>Next payment</dt>
         <dd class="${daysUntil(nextDue(s)) < 0 ? 'due' : ''}">${shortDate(nextDue(s))} (${dueLabel(daysUntil(nextDue(s)))})</dd>`}
       ${s.notes ? `<dt>Notes</dt><dd>${escapeHtml(s.notes)}</dd>` : ''}
     </dl>
 
     ${s.history.length ? `<div>
-      <h3>Payment history</h3>
+      <h3>Recent payment history</h3>
       <ul class="rows">${s.history.slice(-5).reverse().map(h =>
         `<li class="hist"><span>Due ${shortDate(parseDate(h.due))} · paid ${shortDate(parseDate(h.on))}</span>
         <span>${fmt(h.amount, h.currency)}</span></li>`).join('')}</ul>
@@ -821,14 +961,21 @@ function refreshSheet(id, force = false) {
     </div>`;
 }
 
-/* ---------- Command palette ---------- */
+/* ---------- Command Palette ---------- */
 const COMMANDS = [
-  ['Add subscription', 'add'], ['Pay everything due', 'payall'],
-  ['Open calendar', 'calendar'], ['Open insights', 'insights'],
-  ['Open subscriptions', 'subscriptions'], ['Open settings', 'settings'],
-  ['Sync with Google Drive', 'sync'], ['Unlock or lock editing', 'lock'],
-  ['Hide or show amounts', 'privacy'], ['Add reminders to calendar', 'ics'],
-  ['Export CSV', 'csv'], ['Export backup', 'backup']
+  ['Add subscription', 'add'],
+  ['Pay all due now', 'payall'],
+  ['Open command centre', 'dashboard'],
+  ['Open subscriptions', 'subscriptions'],
+  ['Open calendar', 'calendar'],
+  ['Open insights', 'insights'],
+  ['Open settings', 'settings'],
+  ['Sync with Google Drive', 'sync'],
+  ['Toggle edit mode lock', 'lock'],
+  ['Toggle privacy mask', 'privacy'],
+  ['Export calendar reminders (.ics)', 'ics'],
+  ['Export CSV', 'csv'],
+  ['Export JSON backup', 'backup']
 ];
 function renderPalette() {
   const q = $('#paletteInput').value.trim().toLowerCase();
@@ -838,7 +985,7 @@ function renderPalette() {
     </button></li>`);
   const cmds = COMMANDS.filter(c => c[0].toLowerCase().includes(q)).map(([label, a]) =>
     `<li><button class="row-btn" data-action="${a}">${icon('bolt')}<span class="grow">${label}</span></button></li>`);
-  $('#paletteList').innerHTML = [...subs, ...cmds].join('') || '<li class="empty">Nothing found.</li>';
+  $('#paletteList').innerHTML = [...subs, ...cmds].join('') || '<li class="empty">No matching commands or subscriptions.</li>';
 }
 function openPalette() {
   if ($('dialog[open]')) return;
@@ -865,7 +1012,7 @@ function download(name, type, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function exportICS() {
-  if (!active().length) return toast('Add a subscription first');
+  if (!active().length) return toast('Add a subscription first.');
   const esc = t => String(t).replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
   const ymd = d => isoDate(d).replace(/-/g, '');
   const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
@@ -876,32 +1023,35 @@ function exportICS() {
       if (s.cycle === 'yearly') rule += ';BYMONTH=2';
       rule += `;BYMONTHDAY=${Array.from({ length: day - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`;
     }
-    return ['BEGIN:VEVENT', `UID:${s.id}@subtrack`, `DTSTAMP:${stamp}`,
+    return [
+      'BEGIN:VEVENT', `UID:${s.id}@subtrack`, `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${ymd(nextDue(s))}`, `RRULE:${rule}`,
       `SUMMARY:${esc(s.name + ' payment (' + s.currency + ' ' + s.amount.toFixed(2) + ')')}`,
       'BEGIN:VALARM', 'ACTION:DISPLAY',
-      `DESCRIPTION:${esc(s.name)} due tomorrow`, 'TRIGGER:-P1D', 'END:VALARM', 'END:VEVENT'].join('\r\n');
+      `DESCRIPTION:${esc(s.name)} due tomorrow`, 'TRIGGER:-P1D',
+      'END:VALARM', 'END:VEVENT'
+    ].join('\r\n');
   });
   download('subtrack-reminders.ics', 'text/calendar',
     ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SubTrack//EN', ...events, 'END:VCALENDAR', ''].join('\r\n'));
-  toast('Open the file to add it to your calendar');
+  toast('Calendar file downloaded. Open it to import reminders.');
 }
 function exportCSV() {
   const cell = v => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
   const rows = [
-    ['Name','Amount','Currency','Cycle','Category','Next payment','Status','Notes'],
+    ['Name', 'Amount', 'Currency', 'Cycle', 'Category', 'Next payment', 'Status', 'Auto-debit', 'Notes'],
     ...state.subs.map(s => [
       s.name, s.amount, s.currency, s.cycle, s.category,
-      isoDate(nextDue(s)), s.paused ? 'Paused' : 'Active', s.notes
+      isoDate(nextDue(s)), s.paused ? 'Paused' : 'Active', s.autopay ? 'Yes' : 'No', s.notes
     ])
   ];
   download(`subtrack-${isoDate(new Date())}.csv`, 'text/csv',
     '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
-  toast('CSV exported');
+  toast('CSV exported.');
 }
 function exportBackup() {
   download(`subtrack-backup-${isoDate(new Date())}.json`, 'application/json', JSON.stringify(state, null, 2));
-  toast('Backup exported');
+  toast('JSON backup exported.');
 }
 $('#importFile').addEventListener('change', e => {
   const file = e.target.files[0];
@@ -916,19 +1066,19 @@ $('#importFile').addEventListener('change', e => {
       if (state.subs.length && !confirm(`Replace your ${state.subs.length} current subscriptions with this backup?`)) return;
       const next = normalize({ ...state, ...data }), now = Date.now();
       next.deleted = { ...state.deleted, ...next.deleted };
-      state.subs.forEach(s => next.deleted[s.id] = now);
+      state.subs.forEach(s => { next.deleted[s.id] = now; });
       next.subs.forEach(s => { delete next.deleted[s.id]; s.updatedAt = now; });
       next.settingsAt = now;
       applyChange('Backup imported', () => { state = next; });
       fetchRates().then(render);
     } catch {
-      toast('Import failed — invalid backup file');
+      toast('Import failed — invalid backup file.');
     }
   };
   reader.readAsText(file);
 });
 
-/* ---------- Add / edit dialog ---------- */
+/* ---------- Add / Edit Dialog ---------- */
 function serializeForm(form) {
   const f = form.elements;
   return JSON.stringify({
@@ -937,16 +1087,27 @@ function serializeForm(form) {
     category: f.category.value, notes: f.notes.value, autopay: f.autopay.checked
   });
 }
+function updateFormPreview() {
+  const box = $('#formPreview');
+  const f = $('#subForm').elements;
+  const amt = parseFloat(f.amount.value);
+  if (!box || !Number.isFinite(amt) || amt <= 0) {
+    if (box) box.hidden = true;
+    return;
+  }
+  const eq = monthlyEquivalent(amt, f.cycle.value);
+  box.hidden = false;
+  box.innerHTML = `<span>Monthly eq.: <strong>${fmt(eq, f.currency.value)}</strong></span><span>Yearly eq.: <strong>${fmt(eq * 12, f.currency.value)}</strong></span>`;
+}
 function onFormChange() {
   const form = $('#subForm');
   if (!$('#subDialog').open) return;
   const f = form.elements;
   const dirty = serializeForm(form) !== formBaseline;
   const ok = !!f.name.value.trim() && f.amount.value !== '' && !!f.startDate.value;
-  const badge = $('#dirtyBadge');
-  if (badge) badge.hidden = !dirty;
-  const saveBtn = $('#dialogSave');
-  if (saveBtn) saveBtn.disabled = !dirty || !ok;
+  $('#dirtyBadge').hidden = !dirty;
+  $('#dialogSave').disabled = !dirty || !ok;
+  updateFormPreview();
 }
 function openDialog(sub = null) {
   if (!unlocked) { requireUnlock('edit subscriptions'); return; }
@@ -955,8 +1116,8 @@ function openDialog(sub = null) {
 
   $('#dialogTitle').textContent = sub ? 'Edit subscription' : 'Add subscription';
   $('#dialogHint').textContent = sub
-    ? 'Review carefully. Nothing is saved until you press Save.'
-    : 'Add a subscription. You can change it later in edit mode.';
+    ? 'Review your changes before saving.'
+    : 'Add a new recurring subscription.';
 
   $('#dialogCurrency').innerHTML = CURRENCIES.map(c => `<option>${c}</option>`).join('');
   f.id.value = sub?.id || '';
@@ -971,13 +1132,14 @@ function openDialog(sub = null) {
   f.autopay.checked = !!sub?.autopay;
 
   $('#dialogDelete').hidden = !sub;
-  $('#catList').innerHTML = [...new Set(['Entertainment','Music','Tools','Cloud','Utilities','Health', ...state.subs.map(s => s.category)])]
+  $('#catList').innerHTML = [...new Set(['Entertainment', 'Music', 'Tools', 'Cloud', 'Utilities', 'Health', ...state.subs.map(s => s.category)])]
     .map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
   $('#presets').hidden = !!sub;
   $('#presets').innerHTML = PRESETS.map(([n], i) => `<button type="button" data-preset="${i}">${n}</button>`).join('');
 
   $('#dirtyBadge').hidden = true;
   $('#dialogSave').disabled = true;
+  updateFormPreview();
   formBaseline = serializeForm(form);
   $('#subDialog').showModal();
   if (matchMedia('(pointer: fine)').matches) f.name.focus();
@@ -1002,10 +1164,8 @@ $('#subForm').addEventListener('change', onFormChange);
 $('#subDialog').addEventListener('cancel', e => { e.preventDefault(); closeSubDialog(); });
 $('#subDialog').addEventListener('close', () => {
   formBaseline = '';
-  const badge = $('#dirtyBadge');
-  if (badge) badge.hidden = true;
-  const saveBtn = $('#dialogSave');
-  if (saveBtn) saveBtn.disabled = true;
+  $('#dirtyBadge').hidden = true;
+  $('#dialogSave').disabled = true;
 });
 $('#subForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -1019,8 +1179,7 @@ $('#subForm').addEventListener('submit', e => {
   if (!name) { f.name.focus(); f.name.reportValidity(); return; }
   if (!Number.isFinite(amount) || amount < 0) { f.amount.focus(); f.amount.reportValidity(); return; }
   if (!parseDate(f.startDate.value)) { f.startDate.focus(); f.startDate.reportValidity(); return; }
-  if (old && !isFormDirty()) { toast('No changes to save'); return; }
-  if (old && !confirm(`Save changes to "${old.name}"?`)) return;
+  if (old && !isFormDirty()) { toast('No changes to save.'); return; }
 
   const moved = !old || f.startDate.value !== f.startDate.dataset.shown || f.cycle.value !== old.cycle;
   const data = cleanSub({
@@ -1035,8 +1194,7 @@ $('#subForm').addEventListener('submit', e => {
     notes: f.notes.value.trim(),
     autopay: f.autopay.checked,
     updatedAt: Date.now(),
-    trackFrom: moved || (old?.autopay && !f.autopay.checked)
-      ? isoDate(startOfToday()) : old?.trackFrom
+    trackFrom: moved || (old?.autopay && !f.autopay.checked) ? isoDate(startOfToday()) : old?.trackFrom
   });
   if (!data) return;
 
@@ -1053,7 +1211,7 @@ $('#subForm').addEventListener('submit', e => {
   });
 });
 
-/* ---------- File link gate ---------- */
+/* ---------- FileLink Gate ---------- */
 function showFileGate() {
   const dlg = $('#fileGate');
   if (!dlg) return;
@@ -1064,7 +1222,7 @@ function showFileGate() {
   const closeBtn = $('#fileGateClose');
 
   if (!FileLink.supported) {
-    hint.textContent = 'Pelayar ini tidak menyokong File System Access API. Buka SubTrack dalam Chrome atau Edge.';
+    hint.textContent = 'This browser does not support the File System Access API. Use Chrome or Edge to link a local JSON file.';
     actions.hidden = true;
     resumeBtn.hidden = true;
     fallbackBtn.hidden = false;
@@ -1072,14 +1230,14 @@ function showFileGate() {
     actions.hidden = false;
     fallbackBtn.hidden = true;
     if (FileLink.linked && fileWriteFailing) {
-      hint.textContent = 'Fail tidak dapat ditulis. Pilih fail semula atau pilih fail baru.';
+      hint.textContent = 'Writing to the linked file failed. Re-link it or create a new file.';
       resumeBtn.hidden = true;
     } else if (FileLink.hasPendingResume) {
-      hint.textContent = `Sebelum ini dipaut: ${FileLink.pendingName}`;
+      hint.textContent = `Previously linked file: ${FileLink.pendingName}`;
       resumeBtn.hidden = false;
       resumeBtn.textContent = `Resume ${FileLink.pendingName}`;
     } else {
-      hint.textContent = 'Pilih fail JSON. Fail ini jadi storan data — setiap perubahan ditulis ke dalamnya.';
+      hint.textContent = 'Choose a JSON file on your device. Every change will be saved directly to it.';
       resumeBtn.hidden = true;
     }
   }
@@ -1091,12 +1249,10 @@ async function loadFromFile() {
   try {
     const data = await FileLink.readFile();
     if (data && Array.isArray(data.subs)) { state = normalize(data); return; }
-    if (data) {
-      if (!confirm('Fail ini bukan fail data SubTrack. Tulis ganti dengan data semasa?')) {
-        await FileLink.unlink();
-        showFileGate();
-        return;
-      }
+    if (data && !confirm('This file is not a valid SubTrack data file. Overwrite it with your current data?')) {
+      await FileLink.unlink();
+      showFileGate();
+      return;
     }
   } catch (e) { console.warn('Could not read linked file:', e); }
   try { await FileLink.writeFile(state); } catch (e) { console.warn(e); }
@@ -1116,51 +1272,40 @@ async function handleFilePicked(mode = 'existing') {
     const data = await FileLink.readFile();
     if (data && Array.isArray(data.subs)) {
       if (data.subs.length > 0 && state.subs.length > 0 &&
-          !confirm(`Fail ini ada ${data.subs.length} langganan. Muat masuk SubTrack?`)) {
+          !confirm(`This file contains ${data.subs.length} subscriptions. Load it into SubTrack?`)) {
         await FileLink.unlink();
         return;
       }
       state = normalize(data);
       loaded = true;
-    } else if (data) {
-      if (!confirm('Fail ini bukan fail data SubTrack. Tulis ganti dengan data semasa?')) {
-        await FileLink.unlink();
-        return;
-      }
+    } else if (data && !confirm('This file is not a valid SubTrack data file. Overwrite it with your current data?')) {
+      await FileLink.unlink();
+      return;
     }
   } catch (e) { console.warn(e); }
   try { await FileLink.writeFile(state); fileWriteFailing = false; }
   catch (e) { toast(e.message); }
   $('#fileGate').close();
-  if (!appStarted) {
-    await startApp();
-  } else {
+  if (!appStarted) await startApp();
+  else {
     persist();
-    if (loaded) logActivity('settings', 'Data dimuat dari fail');
+    if (loaded) logActivity('settings', 'Data loaded from local JSON file');
     render();
     if (typeof Sync !== 'undefined') Sync.changed();
   }
 }
 
 async function fileActionNew() {
-  try {
-    await FileLink.pickNew();
-    await handleFilePicked('new');
-  } catch (e) {
-    if (e.name !== 'AbortError') toast(e.message);
-  }
+  try { await FileLink.pickNew(); await handleFilePicked('new'); }
+  catch (e) { if (e.name !== 'AbortError') toast(e.message); }
 }
 async function fileActionExisting() {
-  try {
-    await FileLink.pickExisting();
-    await handleFilePicked('existing');
-  } catch (e) {
-    if (e.name !== 'AbortError') toast(e.message);
-  }
+  try { await FileLink.pickExisting(); await handleFilePicked('existing'); }
+  catch (e) { if (e.name !== 'AbortError') toast(e.message); }
 }
 async function fileActionResume() {
   const ok = await FileLink.resumeWithGesture();
-  if (!ok) { toast('Tidak dapat resume fail. Cuba pilih semula.'); showFileGate(); return; }
+  if (!ok) { toast('Could not resume file access. Please select the file again.'); showFileGate(); return; }
   await loadFromFile();
   if (!FileLink.linked) return;
   $('#fileGate').close();
@@ -1170,7 +1315,7 @@ async function fileActionFallback() {
   state = load();
   $('#fileGate').close();
   await startApp();
-  toast('Guna storan pelayar sahaja. Data boleh hilang jika clear cookies.');
+  toast('Running in browser storage mode. Export backups regularly.');
 }
 
 /* ---------- Actions ---------- */
@@ -1184,11 +1329,23 @@ const actions = {
   lock: () => {
     if ($('#palette').open) $('#palette').close();
     const ok = setLock(!unlocked);
-    if (ok) toast(unlocked ? 'Editing unlocked for 2 minutes of inactivity' : 'Editing locked');
+    if (ok) toast(unlocked ? 'Editing unlocked (auto-locks after 2 minutes).' : 'Editing locked.');
   },
   edit: id => withUnlock('edit a subscription', () => { const s = byId(id); if (s) openDialog(s); }),
   quickedit: id => withUnlock('edit a subscription', () => { const s = byId(id); if (s) openDialog(s); }),
   chip: id => { chip = id; render(); },
+  viewmode: id => {
+    viewMode = id === 'list' ? 'list' : 'grid';
+    try { localStorage.setItem(VIEW_KEY, viewMode); } catch {}
+    renderSubscriptions();
+  },
+  clearsim: () => { simulated.clear(); renderInsights(); },
+  caltoday: () => {
+    const t = startOfToday();
+    calMonth = new Date(t.getFullYear(), t.getMonth(), 1);
+    calDay = t.getDate();
+    renderCalendar();
+  },
   duplicate: id => withUnlock('copy a subscription', () => {
     const s = byId(id);
     if (!s) return;
@@ -1207,10 +1364,8 @@ const actions = {
   }),
   remove: () => {
     const id = $('#subForm').elements.id.value;
-    if (!id) return;
     const s = byId(id);
-    if (!s) return;
-    if (!confirm(`Move "${s.name}" to trash?`)) return;
+    if (!s || !confirm(`Move "${s.name}" to trash?`)) return;
     closeSubDialog(true);
     deleteSub(id);
   },
@@ -1226,14 +1381,12 @@ const actions = {
   }),
   delete: id => withUnlock('delete a subscription', () => {
     const s = byId(id);
-    if (!s) return;
-    if (!confirm(`Move "${s.name}" to trash? You can restore it from Settings.`)) return;
+    if (!s || !confirm(`Move "${s.name}" to trash? You can restore it later from Settings.`)) return;
     deleteSub(id);
   }),
   restore: id => withUnlock('restore a subscription', () => restoreTrash(id)),
   emptytrash: () => withUnlock('empty trash', () => {
-    if (!state.trash.length) return;
-    if (!confirm('Permanently delete everything in Trash?')) return;
+    if (!state.trash.length || !confirm('Permanently delete everything in Trash?')) return;
     applyChange('Trash emptied', () => {
       state.trash = [];
       logActivity('trash', 'Trash emptied');
@@ -1247,14 +1400,14 @@ const actions = {
   },
   drivesave: () => withUnlock('save Google client ID', () => {
     const id = $('#clientId').value.trim();
-    if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) return toast('That does not look like a Google client ID');
+    if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) return toast('Please enter a valid Google OAuth client ID.');
     Sync.configure(id);
     render();
   }),
   disconnect: () => withUnlock('disconnect Drive', () => {
     Sync.disconnect();
     render();
-    toast('Disconnected. The Drive copy is kept.');
+    toast('Disconnected from Drive. Your cloud copy is kept.');
   }),
   privacy: () => {
     if ($('#palette').open) $('#palette').close();
@@ -1280,7 +1433,7 @@ const actions = {
   backup: () => exportBackup(),
   import: () => withUnlock('import a backup', () => $('#importFile').click()),
   clear: () => withUnlock('clear all data', () => {
-    if (!confirm('Delete ALL subscriptions on this device? Drive sync is disconnected and the Drive copy is kept.')) return;
+    if (!confirm('Delete ALL subscriptions on this device? Google Drive sync will disconnect and keep its cloud copy.')) return;
     Sync.disconnect();
     applyChange('All data cleared', () => { state = emptyState(); });
   }),
@@ -1288,10 +1441,10 @@ const actions = {
   filepickexisting: () => fileActionExisting(),
   fileresume: () => fileActionResume(),
   filefallback: () => fileActionFallback(),
-  fileclose: () => { if (FileLink.linked) $('#fileGate').close(); else toast('Paut fail dahulu.'); },
+  fileclose: () => { if (FileLink.linked) $('#fileGate').close(); else toast('Link a file first.'); },
   fileChange: () => { $('#fileGate').close(); showFileGate(); },
-  fileUnlink: () => withUnlock('unlink fail', async () => {
-    if (!confirm('Unlink fail data? Fail kekal di disk, tapi SubTrack tak boleh simpan sampai dipaut semula.')) return;
+  fileUnlink: () => withUnlock('unlink data file', async () => {
+    if (!confirm('Unlink the local JSON file? The file remains on disk, but SubTrack will stop writing to it.')) return;
     await FileLink.unlink();
     showFileGate();
   })
@@ -1346,11 +1499,10 @@ $$('dialog').forEach(d => d.addEventListener('click', e => {
   if (el) el.addEventListener('input', renderSubscriptions);
 });
 
-/* ---------- Settings event listeners ---------- */
 $('#baseCurrency').addEventListener('change', async e => {
   if (!unlocked) {
     e.target.value = state.base;
-    toast('Unlock editing to change base currency.', 'Unlock', () => setLock(true));
+    toast('Unlock editing to change the base currency.', 'Unlock', () => setLock(true));
     return;
   }
   state.base = e.target.value;
@@ -1358,7 +1510,7 @@ $('#baseCurrency').addEventListener('change', async e => {
   save();
   await fetchRates(true);
   render();
-  toast(`Base currency set to ${state.base}`);
+  toast(`Base currency set to ${state.base}.`);
 });
 $('#themeSelect').addEventListener('change', e => {
   document.documentElement.dataset.theme = e.target.value;
@@ -1372,11 +1524,11 @@ $('#budgetForm').addEventListener('submit', e => {
     state.budget = value;
     state.budgetCur = state.base;
     state.settingsAt = Date.now();
-    logActivity('settings', 'Budget updated');
+    logActivity('settings', 'Monthly budget updated');
   });
 });
 
-/* ---------- Swipe ---------- */
+/* ---------- Touch Swipe to Pay ---------- */
 let swipe = null;
 const endSwipe = () => {
   if (swipe) { swipe.el.style.transform = ''; swipe.el.classList.remove('ready'); swipe = null; }
@@ -1408,7 +1560,7 @@ document.addEventListener('pointerup', () => {
 });
 document.addEventListener('pointercancel', endSwipe);
 
-/* ---------- Drive UI ---------- */
+/* ---------- Google Drive UI ---------- */
 function syncText() {
   const last = Sync.lastSync() ? `Last synced ${new Date(Sync.lastSync()).toLocaleString()}` : 'Not synced yet';
   return {
@@ -1436,7 +1588,7 @@ window.onSyncStatus = () => {
   if (currentRoute() === 'settings') renderDrive();
 };
 window.onSyncData = () => {
-  if (isFormDirty()) { toast('Drive updated — finish or cancel your edit to see changes'); return; }
+  if (isFormDirty()) { toast('Drive updated — finish or cancel your edit to reload.'); return; }
   fetchRates().then(render);
   render();
 };
@@ -1446,36 +1598,28 @@ document.addEventListener('visibilitychange', () => {
   else render();
 });
 window.addEventListener('storage', e => {
-  if (e.key === LS_KEY) {
-    if (isFormDirty()) return;
+  if (e.key === LS_KEY && !isFormDirty()) {
     state = load();
     render();
     if (typeof Sync !== 'undefined') Sync.changed();
   }
 });
 
-/* ---------- Install ---------- */
+/* ---------- PWA Install ---------- */
 let installEvent = null;
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function paintInstall() {
-  const card = $('#installCard');
-  const btn = $('#installBtn');
-  const hint = $('#installHint');
+  const card = $('#installCard'), btn = $('#installBtn'), hint = $('#installHint');
   if (!card) return;
   card.hidden = installed();
   if (btn) btn.hidden = !installEvent;
   if (hint) hint.hidden = !!installEvent;
 }
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  installEvent = e;
-  paintInstall();
-});
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; paintInstall(); });
 window.addEventListener('appinstalled', () => {
   installEvent = null;
-  const card = $('#installCard');
-  if (card) card.hidden = true;
-  toast('SubTrack installed');
+  if ($('#installCard')) $('#installCard').hidden = true;
+  toast('SubTrack installed.');
 });
 $('#installBtn').addEventListener('click', async () => {
   await installEvent?.prompt();

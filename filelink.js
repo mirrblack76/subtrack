@@ -1,4 +1,4 @@
-/* SubTrack FileLink — wajib paut fail JSON sebelum app boleh guna. */
+/* SubTrack FileLink — links a local JSON file via the File System Access API. */
 const FileLink = (() => {
   const DB_NAME = 'subtrack_fs_v1';
   const STORE = 'handles';
@@ -19,6 +19,7 @@ const FileLink = (() => {
       req.onerror = () => reject(req.error);
     });
   }
+
   async function idbGet() {
     try {
       const db = await openDB();
@@ -30,6 +31,7 @@ const FileLink = (() => {
       });
     } catch { return null; }
   }
+
   async function idbSet(v) {
     try {
       const db = await openDB();
@@ -56,7 +58,9 @@ const FileLink = (() => {
   }
 
   async function pickNew() {
-    if (!supported()) throw new Error('File System Access API tidak disokong. Guna Chrome atau Edge.');
+    if (!supported()) {
+      throw new Error('File System Access API is not supported in this browser. Please use Chrome or Edge.');
+    }
     const h = await window.showSaveFilePicker({
       suggestedName: 'subtrack-data.json',
       types: [{ description: 'SubTrack JSON', accept: { 'application/json': ['.json'] } }]
@@ -66,8 +70,11 @@ const FileLink = (() => {
     pendingResume = null;
     return h;
   }
+
   async function pickExisting() {
-    if (!supported()) throw new Error('File System Access API tidak disokong. Guna Chrome atau Edge.');
+    if (!supported()) {
+      throw new Error('File System Access API is not supported in this browser. Please use Chrome or Edge.');
+    }
     const [h] = await window.showOpenFilePicker({
       types: [{ description: 'SubTrack JSON', accept: { 'application/json': ['.json'] } }],
       multiple: false
@@ -79,14 +86,14 @@ const FileLink = (() => {
   }
 
   async function readFile() {
-    if (!handle) throw new Error('Tiada fail dipaut');
+    if (!handle) throw new Error('No file is currently linked.');
     const file = await handle.getFile();
     if (!file.size) return null;
     return JSON.parse(await file.text());
   }
 
   async function writeFile(data) {
-    if (!handle) throw new Error('Tiada fail dipaut');
+    if (!handle) throw new Error('No file is currently linked.');
     const p = writeQueue.then(async () => {
       const w = await handle.createWritable();
       await w.write(JSON.stringify(data, null, 2));
