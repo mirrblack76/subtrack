@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#060814">
-<title>SubTrack — Subscriptions Tracker</title>
+<title>SubTrack — SuperApp</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -25,16 +25,37 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M4 21h16"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></symbol>
-  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.5-10A6 6 0 0118 9a4.500 4.500 0 01-.5 9z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.5-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-13h-7z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M6 9a7 7 0 0111-2l3 3M18 15a7 7 0 01-11 2l-3-3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7h15v13H4zM4 7V5h12v2M16 13h5"/><circle cx="16" cy="13" r="1"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 
-<div class="app">
+<div class="app-shell">
   <aside class="sidebar">
     <div class="brand"><span class="logo"><svg class="ic"><use href="#i-bolt"/></svg></span>SubTrack</div>
     <nav class="nav" data-nav></nav>
-    <button class="btn primary" data-action="add"><svg class="ic"><use href="#i-plus"/></svg>Add subscription</button>
+
+    <div class="side-edit">
+      <span class="side-dot"></span>
+      <div>
+        <strong id="sideEditTitle">Read-only</strong>
+        <small id="sideEditText">Unlock to make changes</small>
+      </div>
+      <button class="icon-btn" data-action="lock" aria-label="Toggle editing">
+        <svg class="ic"><use href="#i-lock"/></svg>
+      </button>
+    </div>
+
+    <button class="btn primary wide" data-action="add">
+      <svg class="ic"><use href="#i-plus"/></svg>Add subscription
+    </button>
   </aside>
 
   <main class="main" id="main" tabindex="-1">
@@ -44,9 +65,15 @@
         <p class="muted" id="pageSub"></p>
       </div>
       <div class="tools">
-        <button class="icon-btn" data-action="sync" id="syncBtn" hidden><svg class="ic"><use href="#i-cloud"/></svg></button>
-        <button class="icon-btn" data-action="search" aria-label="Search and commands" title="Search (Ctrl+K)"><svg class="ic"><use href="#i-search"/></svg></button>
-        <button class="icon-btn" data-action="privacy" id="privacyBtn" aria-label="Hide amounts" title="Hide amounts"><svg class="ic"><use href="#i-eye"/></svg></button>
+        <button class="icon-btn" data-action="sync" id="syncBtn" hidden aria-label="Google Drive sync">
+          <svg class="ic"><use href="#i-cloud"/></svg>
+        </button>
+        <button class="icon-btn" data-action="search" aria-label="Search and commands" title="Search (Ctrl+K)">
+          <svg class="ic"><use href="#i-search"/></svg>
+        </button>
+        <button class="icon-btn" data-action="privacy" id="privacyBtn" aria-label="Hide amounts" title="Hide amounts">
+          <svg class="ic"><use href="#i-eye"/></svg>
+        </button>
         <button class="lock-btn" data-action="lock" id="lockBtn"></button>
       </div>
     </header>
@@ -54,7 +81,7 @@
     <section id="page-dashboard"></section>
 
     <section id="page-subscriptions" hidden>
-      <div class="toolbar">
+      <div class="toolbar" id="subsToolbar">
         <input type="search" id="search" placeholder="Search subscriptions…" aria-label="Search subscriptions">
         <select id="sortBy" aria-label="Sort by">
           <option value="next">Next payment</option>
@@ -71,25 +98,53 @@
     <section id="page-insights" hidden></section>
 
     <section id="page-settings" hidden>
+      <div class="card">
+        <h2>Data file</h2>
+        <p class="muted" id="fileInfo"></p>
+        <div class="row">
+          <button class="btn ghost" data-action="fileChange">Tukar fail…</button>
+          <button class="btn ghost" data-action="fileUnlink">Unlink</button>
+        </div>
+        <p class="muted">Fail JSON pada peranti anda adalah storan utama. Setiap perubahan ditulis ke fail. localStorage hanya cache untuk boot lebih pantas.</p>
+      </div>
+
+      <div class="card safe-card">
+        <div class="card-head">
+          <div>
+            <h2>Safe edit mode</h2>
+            <p class="muted">SubTrack read-only secara lalai. Unlock hanya bila perlu ubah data.</p>
+          </div>
+          <span class="pill locked" id="lockPill">Read-only</span>
+        </div>
+        <div class="row">
+          <button class="btn primary" data-action="lock" id="settingsLockBtn">Unlock editing</button>
+          <span class="muted">Auto-lock selepas 2 minit tidak aktif atau tab disembunyikan.</span>
+        </div>
+      </div>
+
       <div class="card" id="installCard">
         <h2>Install app</h2>
-        <p class="muted" id="installHint">Use your browser menu: <strong>Install app</strong> or <strong>Add to Home screen</strong>. On iPhone, tap Share in Safari, then Add to Home Screen.</p>
+        <p class="muted" id="installHint">Guna menu pelayar: <strong>Install app</strong> atau <strong>Add to Home screen</strong>. Di iPhone, tap Share → Add to Home Screen.</p>
         <button class="btn primary" id="installBtn" hidden>Install SubTrack</button>
       </div>
+
       <div class="card">
         <h2>Google Drive sync</h2>
         <p class="muted" id="driveStatus" role="status"></p>
         <div id="driveSetup">
-          <label>Google OAuth client ID<input id="clientId" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+          <label>Google OAuth client ID
+            <input id="clientId" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com">
+          </label>
           <div class="row"><button class="btn primary" data-action="drivesave">Save client ID</button></div>
-          <details><summary>How to get a client ID</summary>
+          <details>
+            <summary>How to get a client ID</summary>
             <ol class="muted">
-              <li>Open console.cloud.google.com and create a project.</li>
-              <li>Enable the Google Drive API.</li>
-              <li>Set up the OAuth consent screen. While it is in testing, add your Gmail as a test user.</li>
-              <li>Create an OAuth client ID of type Web application.</li>
-              <li>Under Authorised JavaScript origins, add this site: <code id="origin"></code></li>
-              <li>Copy the client ID into the box above.</li>
+              <li>Buka console.cloud.google.com → cipta projek.</li>
+              <li>Enable Google Drive API.</li>
+              <li>Setup OAuth consent screen. Tambah Gmail anda sebagai test user.</li>
+              <li>Cipta OAuth client ID jenis Web application.</li>
+              <li>Authorised JavaScript origins: <code id="origin"></code></li>
+              <li>Copy client ID ke kotak atas.</li>
             </ol>
           </details>
         </div>
@@ -97,13 +152,15 @@
           <button class="btn primary" data-action="sync" id="syncNow">Sync now</button>
           <button class="btn ghost" data-action="disconnect">Disconnect</button>
         </div>
-        <p class="muted">Saved in a hidden app folder in your Drive. SubTrack cannot see your other files.</p>
+        <p class="muted">Disimpan dalam appDataFolder tersembunyi di Drive anda. SubTrack tak boleh nampak fail lain.</p>
       </div>
+
       <div class="card">
         <h2>Base currency</h2>
         <select id="baseCurrency" aria-label="Base currency"></select>
         <p class="muted" id="rateInfo"></p>
       </div>
+
       <div class="card">
         <h2>Monthly budget</h2>
         <form id="budgetForm" class="inline">
@@ -111,13 +168,18 @@
           <button class="btn primary" data-locked>Save</button>
         </form>
       </div>
+
       <div class="card">
         <h2>Appearance</h2>
-        <select id="themeSelect" aria-label="Theme"><option value="dark">Neon dark</option><option value="light">Light</option></select>
+        <select id="themeSelect" aria-label="Theme">
+          <option value="dark">Neon dark</option>
+          <option value="light">Light</option>
+        </select>
       </div>
+
       <div class="card">
         <h2>Data</h2>
-        <p class="muted">Data stays in this browser. Export a backup now and then.</p>
+        <p class="muted">Data utama dalam fail JSON. Import dan clear perlu edit mode.</p>
         <div class="row">
           <button class="btn ghost" data-action="backup">Export backup</button>
           <button class="btn ghost" data-action="csv">Export CSV</button>
@@ -126,46 +188,116 @@
         </div>
         <button class="btn danger" data-action="clear" data-locked>Clear all data</button>
       </div>
+
+      <div class="card">
+        <h2>Trash</h2>
+        <p class="muted">Langganan yang dipadam kekal di sini sehingga anda kosongkan.</p>
+        <ul class="rows" id="trashList"></ul>
+        <div class="row" id="trashActions">
+          <button class="btn danger" data-action="emptytrash">Empty trash</button>
+        </div>
+      </div>
     </section>
   </main>
 </div>
 
 <nav class="bottom-nav" data-nav></nav>
-<button class="fab" data-action="add" aria-label="Add subscription"><svg class="ic"><use href="#i-plus"/></svg></button>
+<button class="fab" data-action="add" aria-label="Add subscription">
+  <svg class="ic"><use href="#i-plus"/></svg>
+</button>
+
+<dialog id="fileGate" class="dialog" aria-labelledby="fileGateTitle">
+  <div class="sheet-body">
+    <div class="dialog-head">
+      <div>
+        <h2 id="fileGateTitle">Paut fail data untuk teruskan</h2>
+        <p class="muted">SubTrack simpan semua ke fail JSON pada peranti anda. localStorage hanya cache.</p>
+      </div>
+    </div>
+    <p class="muted" id="fileGateHint"></p>
+    <div class="actions" id="fileGateActions">
+      <button class="btn primary" data-action="filepicknew">Pilih fail baru…</button>
+      <button class="btn ghost" data-action="filepickexisting">Buka fail sedia ada…</button>
+    </div>
+    <button class="btn ghost" data-action="fileresume" id="fileResumeBtn" hidden>Resume fail sebelumnya</button>
+    <button class="btn danger" data-action="filefallback" id="fileFallbackBtn" hidden>Teruskan tanpa fail (tidak selamat)</button>
+    <button class="btn ghost" data-action="fileclose" id="fileGateClose" hidden>Tutup</button>
+    <p class="muted">Setiap perubahan ditulis ke fail. Jika fail dipindah atau dipadam, anda akan diminta paut semula.</p>
+  </div>
+</dialog>
 
 <dialog id="subDialog" class="dialog" aria-labelledby="dialogTitle">
   <form id="subForm" method="dialog">
-    <h2 id="dialogTitle">Add subscription</h2>
+    <div class="dialog-head">
+      <div>
+        <h2 id="dialogTitle">Add subscription</h2>
+        <p class="muted" id="dialogHint">Tiada perubahan disimpan sehingga tekan Save.</p>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg class="ic"><use href="#i-x"/></svg>
+      </button>
+    </div>
+
     <input type="hidden" name="id">
     <div class="presets" id="presets" aria-label="Quick fill"></div>
-    <label>Name<input name="name" required placeholder="e.g. Netflix"></label>
+
+    <label>Name
+      <input name="name" required placeholder="e.g. Netflix" autocomplete="off">
+    </label>
+
     <div class="two">
-      <label>Amount<input name="amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00"></label>
-      <label>Currency<select name="currency" id="dialogCurrency"></select></label>
+      <label>Amount
+        <input name="amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00">
+      </label>
+      <label>Currency
+        <select name="currency" id="dialogCurrency"></select>
+      </label>
     </div>
+
     <div class="two">
       <label>Billing cycle
         <select name="cycle">
-          <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
-          <option value="weekly">Weekly</option><option value="daily">Daily</option>
+          <option value="monthly">Monthly</option>
+          <option value="yearly">Yearly</option>
+          <option value="weekly">Weekly</option>
+          <option value="daily">Daily</option>
         </select>
       </label>
-      <label>Next payment<input name="startDate" type="date" required></label>
+      <label>Next payment
+        <input name="startDate" type="date" required>
+      </label>
     </div>
-    <label>Category<input name="category" list="catList" placeholder="Entertainment, Tools, …"><datalist id="catList"></datalist></label>
-    <label>Notes<textarea name="notes" rows="2"></textarea></label>
-    <label class="check"><input type="checkbox" name="autopay"><span>Auto-debit (never mark as overdue)</span></label>
-    <div class="actions">
-      <button type="button" class="btn danger" data-action="remove" id="dialogDelete">Delete</button>
-      <button type="button" class="btn ghost" data-close>Cancel</button>
-      <button type="submit" class="btn primary" id="dialogSave">Save</button>
+
+    <label>Category
+      <input name="category" list="catList" placeholder="Entertainment, Tools, …">
+      <datalist id="catList"></datalist>
+    </label>
+
+    <label>Notes
+      <textarea name="notes" rows="2"></textarea>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" name="autopay">
+      <span>Auto-debit (never mark as overdue)</span>
+    </label>
+
+    <div class="form-foot">
+      <span class="dirty-badge" id="dirtyBadge" hidden>Unsaved changes</span>
+      <div class="actions">
+        <button type="button" class="btn danger" data-action="remove" id="dialogDelete">Move to trash</button>
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary" id="dialogSave" disabled>Save</button>
+      </div>
     </div>
   </form>
 </dialog>
 
-<dialog id="sheet" class="dialog" aria-label="Subscription details"><div class="sheet-body" id="sheetBody"></div></dialog>
+<dialog id="sheet" class="dialog sheet-dialog" aria-label="Subscription details">
+  <div class="sheet-body" id="sheetBody"></div>
+</dialog>
 
-<dialog id="palette" class="dialog" aria-label="Search and commands">
+<dialog id="palette" class="dialog palette-dialog" aria-label="Search and commands">
   <div class="sheet-body">
     <input id="paletteInput" type="search" placeholder="Search a subscription or command…" aria-label="Search a subscription or command" autocomplete="off">
     <ul class="rows" id="paletteList"></ul>
@@ -173,7 +305,9 @@
 </dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
 <script src="sync.js"></script>
+<script src="filelink.js"></script>
 <script src="app.js"></script>
 <script>document.getElementById("origin").textContent = location.origin;</script>
 </body>

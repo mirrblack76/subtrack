@@ -1,38 +1,51 @@
-/* SubTrack — hash router + localStorage, no dependencies */
-const LS_KEY = 'subtrack_v2';
+/* SubTrack SuperApp — hash router + FileLink + localStorage */
+const LS_KEY = 'subtrack_v3';
+const LEGACY_KEY = 'subtrack_v2';
 const BASE_CURRENCIES = ['MYR','USD','EUR','GBP','SGD','JPY','INR','AUD'];
 const CURRENCIES = ['USD','EUR','GBP','MYR','SGD','JPY','INR','AUD','CAD','CHF','CNY','KRW'];
 const COLORS = ['#22d3ee','#a78bfa','#f472b6','#34d399','#fbbf24','#60a5fa','#fb7185','#94a3b8'];
 const PRESETS = [['Netflix','Entertainment'],['Spotify','Music'],['YouTube Premium','Entertainment'],['iCloud+','Cloud'],['Internet','Utilities'],['Gym','Health']];
 const PAGES = [
-  ['dashboard', 'home', 'Home'], ['subscriptions', 'list', 'Subs'], ['calendar', 'cal', 'Calendar'],
+  ['dashboard', 'home', 'Command'], ['subscriptions', 'list', 'Subs'], ['calendar', 'cal', 'Calendar'],
   ['insights', 'chart', 'Insights'], ['settings', 'gear', 'Settings']
 ];
 const LOCK_AFTER = 120000;
+const TRASH_MAX = 25;
+const ACTIVITY_MAX = 80;
 
 let state = load();
-let unlocked = false;     // never saved: the app always opens locked
+let unlocked = false;
 let lockTimer = 0;
 let calMonth = null, calDay = null;
 let chip = 'all';
-let editOnce = '';        // one subscription opened through its own Edit button
-const simulated = new Set();
+let simulated = new Set();
+let formBaseline = '';
+let appStarted = false;
+let fileWriteFailing = false;
 
-const $  = (sel, root=document) => root.querySelector(sel);
-const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
+const $  = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const icon = n => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+
+function uid() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
+function cloneState() {
+  return JSON.parse(JSON.stringify(state));
+}
 function toast(msg, actionLabel, onAction) {
   const t = $('#toast');
+  if (!t) return;
   t.textContent = msg;
   if (actionLabel) {
     const b = Object.assign(document.createElement('button'), { textContent: actionLabel });
-    b.onclick = () => { t.classList.remove('show'); onAction(); };
+    b.onclick = () => { t.classList.remove('show'); onAction?.(); };
     t.append(b);
   }
-  /* open dialogs sit above the page, so the toast has to live inside them */
   ($$('dialog[open]').pop() || document.body).append(t);
   t.classList.add('show');
   clearTimeout(t._timer);
@@ -40,23 +53,33 @@ function toast(msg, actionLabel, onAction) {
 }
 function fmt(amount, cur = state.base) {
   if (state.hide) return `${cur} ••••`;
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 2 }).format(amount);
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 2 }).format(amount);
+  } catch {
+    return `${cur} ${Number(amount).toFixed(2)}`;
+  }
 }
 
 /* ---------- Persistence ---------- */
-function emptyState() { return { subs: [], rates: {}, ratesBase: '', ratesUpdatedAt: 0, base: 'MYR', budget: 0, budgetCur: 'MYR', hide: false, deleted: {}, settingsAt: 0 }; }
-/* Stored and imported data is untrusted: coerce every field. */
+function emptyState() {
+  return {
+    version: 3, subs: [], trash: [], activity: [],
+    rates: {}, ratesBase: '', ratesUpdatedAt: 0,
+    base: 'MYR', budget: 0, budgetCur: 'MYR', hide: false,
+    deleted: {}, settingsAt: 0
+  };
+}
 function cleanSub(s) {
   if (!s || typeof s.name !== 'string' || !Number.isFinite(+s.amount) || !parseDate(s.startDate)) return null;
   return {
-    id: /^[\w-]+$/.test(s.id) ? String(s.id) : crypto.randomUUID(),
-    name: s.name,
+    id: /^[\w-]+$/.test(s.id) ? String(s.id) : uid(),
+    name: s.name.slice(0, 120),
     amount: Math.max(0, +s.amount),
     currency: CURRENCIES.includes(s.currency) ? s.currency : 'MYR',
     cycle: ['daily','weekly','monthly','yearly'].includes(s.cycle) ? s.cycle : 'monthly',
     startDate: String(s.startDate).slice(0, 10),
-    category: String(s.category || 'Other'),
-    notes: String(s.notes || ''),
+    category: String(s.category || 'Other').slice(0, 80),
+    notes: String(s.notes || '').slice(0, 2000),
     paused: s.paused === true,
     autopay: s.autopay === true,
     trackFrom: parseDate(s.trackFrom) ? String(s.trackFrom).slice(0, 10) : isoDate(startOfToday()),
@@ -64,32 +87,96 @@ function cleanSub(s) {
     paidThrough: parseDate(s.paidThrough) ? String(s.paidThrough).slice(0, 10) : '',
     history: (Array.isArray(s.history) ? s.history : [])
       .filter(h => h && parseDate(h.due) && parseDate(h.on) && Number.isFinite(+h.amount))
-      .map(h => ({ due: String(h.due).slice(0, 10), on: String(h.on).slice(0, 10), amount: +h.amount,
-                   currency: CURRENCIES.includes(h.currency) ? h.currency : 'MYR' }))
+      .map(h => ({
+        due: String(h.due).slice(0, 10),
+        on: String(h.on).slice(0, 10),
+        amount: +h.amount,
+        currency: CURRENCIES.includes(h.currency) ? h.currency : 'MYR'
+      }))
   };
 }
 function normalize(s) {
   const out = { ...emptyState(), ...(s || {}) };
+  out.version = 3;
   out.subs = (Array.isArray(out.subs) ? out.subs : []).map(cleanSub).filter(Boolean);
+  out.trash = (Array.isArray(out.trash) ? out.trash : [])
+    .map(t => {
+      const sub = cleanSub(t?.sub || t);
+      return sub ? { sub, deletedAt: +t?.deletedAt || Date.now() } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.deletedAt - a.deletedAt)
+    .slice(0, TRASH_MAX);
+  out.activity = (Array.isArray(out.activity) ? out.activity : [])
+    .filter(a => a && typeof a.label === 'string' && Number.isFinite(+a.at))
+    .map(a => ({
+      id: /^[\w-]+$/.test(a.id) ? String(a.id) : uid(),
+      type: String(a.type || 'info'),
+      label: a.label.slice(0, 180),
+      at: +a.at,
+      subId: String(a.subId || '')
+    }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, ACTIVITY_MAX);
   if (!BASE_CURRENCIES.includes(out.base)) out.base = 'MYR';
   if (!out.ratesBase && out.rates?.[out.base] === 1) out.ratesBase = out.base;
+  out.rates = out.rates && typeof out.rates === 'object' ? out.rates : {};
   out.budget = Math.max(0, +out.budget || 0);
   if (!CURRENCIES.includes(out.budgetCur)) out.budgetCur = out.base;
   out.hide = out.hide === true;
   out.settingsAt = +out.settingsAt || 0;
-  out.deleted = Object.fromEntries(Object.entries(out.deleted || {}).filter(([k, v]) => /^[\w-]+$/.test(k) && +v > 0).map(([k, v]) => [k, +v]));
+  out.deleted = Object.fromEntries(
+    Object.entries(out.deleted || {})
+      .filter(([k, v]) => /^[\w-]+$/.test(k) && +v > 0)
+      .map(([k, v]) => [k, +v])
+  );
   return out;
 }
 function load() {
-  try { return normalize(JSON.parse(localStorage.getItem(LS_KEY))); }
-  catch { return emptyState(); }
+  try {
+    const raw = localStorage.getItem(LS_KEY) || localStorage.getItem(LEGACY_KEY);
+    return raw ? normalize(JSON.parse(raw)) : emptyState();
+  } catch {
+    return emptyState();
+  }
 }
 function persist() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
   catch { toast('Could not save — storage is full or blocked'); }
 }
-function save() { persist(); Sync.changed(); }
+function save() {
+  persist();
+  if (typeof FileLink !== 'undefined' && FileLink.linked) {
+    FileLink.writeFile(state).then(() => { fileWriteFailing = false; }).catch(e => {
+      console.error('FileLink write failed', e);
+      if (!fileWriteFailing) {
+        fileWriteFailing = true;
+        toast('Could not save to linked file.', 'Re-link', async () => {
+          await FileLink.unlink();
+          showFileGate();
+        });
+      }
+    });
+  }
+  if (typeof Sync !== 'undefined') Sync.changed();
+}
 const touch = s => s.updatedAt = Date.now();
+function logActivity(type, label, subId = '') {
+  state.activity = [{ id: uid(), type, label, at: Date.now(), subId }, ...state.activity].slice(0, ACTIVITY_MAX);
+}
+function applyChange(label, fn, { undo = true } = {}) {
+  const before = undo ? cloneState() : null;
+  fn();
+  save();
+  render();
+  if (label) {
+    toast(label, undo ? 'Undo' : null, undo ? () => {
+      state = before;
+      save();
+      render();
+    } : null);
+  }
+}
 
 /* ---------- Currency ---------- */
 async function fetchRates(force = false) {
@@ -105,16 +192,18 @@ async function fetchRates(force = false) {
     }
   } catch (e) { console.warn('Rates fetch failed; using cache.', e); }
 }
-/* null = no usable rate, so it is left out of totals instead of counted 1:1 */
 function toBase(amount, cur) {
   if (cur === state.base) return amount;
   const rate = state.ratesBase === state.base && state.rates[cur];
   return rate ? amount / rate : null;
 }
 const monthlyCost = s => monthlyEquivalent(toBase(s.amount, s.currency) ?? 0, s.cycle);
-const money = s => { const v = toBase(s.amount, s.currency); return v === null ? 'No rate yet' : fmt(v); };
+const money = s => {
+  const v = toBase(s.amount, s.currency);
+  return v === null ? 'No rate yet' : fmt(v);
+};
 
-/* ---------- Date math (all in local time) ---------- */
+/* ---------- Date math ---------- */
 function parseDate(str) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str || '');
   return m ? new Date(+m[1], m[2] - 1, +m[3]) : null;
@@ -123,10 +212,9 @@ function isoDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 function startOfToday() { const d = new Date(); d.setHours(0,0,0,0); return d; }
-/* n-th payment counted from the first date, so 31 Jan -> 28 Feb -> 31 Mar */
 function occurrence(start, cycle, n) {
   const d = new Date(start);
-  if (cycle === 'daily')  d.setDate(d.getDate() + n);
+  if (cycle === 'daily') d.setDate(d.getDate() + n);
   if (cycle === 'weekly') d.setDate(d.getDate() + 7 * n);
   if (cycle === 'monthly' || cycle === 'yearly') {
     const day = d.getDate();
@@ -156,8 +244,7 @@ const avatar = name => {
 /* ---------- Model ---------- */
 const active = () => state.subs.filter(s => !s.paused);
 const byId = id => state.subs.find(s => s.id === id);
-/* First unpaid payment. Unpaid ones since trackFrom stay visible as overdue,
-   unless the subscription is on auto-debit. */
+
 function nextDue(s) {
   const start = parseDate(s.startDate), paid = parseDate(s.paidThrough);
   const from = s.autopay || s.paused ? startOfToday() : parseDate(s.trackFrom);
@@ -167,7 +254,9 @@ function nextDue(s) {
 }
 function occurrencesBetween(s, from, to) {
   const start = parseDate(s.startDate), out = [];
-  for (let n = 0, d = start; d <= to; d = occurrence(start, s.cycle, ++n)) if (d >= from) out.push(d);
+  for (let n = 0, d = start; d <= to; d = occurrence(start, s.cycle, ++n)) {
+    if (d >= from) out.push(d);
+  }
   return out;
 }
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -178,8 +267,6 @@ function categoryTotals() {
   active().forEach(s => by[s.category] = (by[s.category] || 0) + monthlyCost(s));
   return Object.entries(by).sort((a, b) => b[1] - a[1]);
 }
-function commit() { save(); render(); }
-
 const paidToday = s => s.history.some(h => h.on === isoDate(new Date()));
 const overdue = () => active().filter(s => daysUntil(nextDue(s)) < 0);
 
@@ -189,67 +276,131 @@ function payOne(s) {
   s.history = [...s.history, { due, on: isoDate(new Date()), amount: s.amount, currency: s.currency }];
   touch(s);
 }
-function snapshot(s) { return { paidThrough: s.paidThrough, history: s.history }; }
-function restore(list) {
-  list.forEach(([id, before]) => { const s = byId(id); if (s) { Object.assign(s, before); touch(s); } });
-  commit();
-}
 function markPaid(id) {
   const s = byId(id);
   if (!s || s.paused) return;
-  if (paidToday(s) && daysUntil(nextDue(s)) > 0 &&
-      !confirm(`${s.name} was already marked paid today. Also mark ${shortDate(nextDue(s))} as paid?`)) return;
-  const before = [[id, snapshot(s)]];
-  payOne(s);
-  commit();
-  toast(`${s.name} paid ✓`, 'Undo', () => restore(before));
+  const next = nextDue(s);
+  if (paidToday(s) && daysUntil(next) > 0 &&
+      !confirm(`${s.name} was already marked paid today. Also mark ${shortDate(next)} as paid?`)) return;
+  applyChange(`${s.name} paid ✓`, () => {
+    payOne(s);
+    logActivity('payment', `${s.name} paid`, s.id);
+  });
 }
 function payAllDue() {
   const list = active().filter(s => daysUntil(nextDue(s)) <= 0);
-  if (!list.length || !confirm(`Mark every payment due up to today as paid (${list.length} subscription${list.length === 1 ? '' : 's'})?`)) return;
-  const before = list.map(s => [s.id, snapshot(s)]);
-  list.forEach(s => { while (daysUntil(nextDue(s)) <= 0) payOne(s); });
-  commit();
-  toast('All due payments marked paid', 'Undo', () => restore(before));
+  if (!list.length) return toast('Nothing due');
+  if (!confirm(`Mark every payment due up to today as paid (${list.length} subscription${list.length === 1 ? '' : 's'})?`)) return;
+  applyChange('All due payments marked paid', () => {
+    list.forEach(s => { while (daysUntil(nextDue(s)) <= 0) payOne(s); });
+    logActivity('payment', `${list.length} payment${list.length === 1 ? '' : 's'} marked paid`);
+  });
 }
 function unpay(id) {
   const s = byId(id);
   if (!s?.history.length) return;
-  const before = [[id, snapshot(s)]];
-  s.history = s.history.slice(0, -1);
-  s.paidThrough = s.history.at(-1)?.due || '';
-  touch(s);
-  commit();
-  toast('Last payment unmarked', 'Undo', () => restore(before));
+  applyChange('Last payment unmarked', () => {
+    s.history = s.history.slice(0, -1);
+    s.paidThrough = s.history.at(-1)?.due || '';
+    touch(s);
+    logActivity('payment', `${s.name} payment unmarked`, s.id);
+  });
+}
+function deleteSub(id) {
+  const i = state.subs.findIndex(s => s.id === id);
+  if (i < 0) return;
+  const removed = state.subs[i];
+  if ($('#sheet').open) $('#sheet').close();
+  applyChange(`${removed.name} moved to trash`, () => {
+    const removedCopy = JSON.parse(JSON.stringify(removed));
+    state.subs.splice(i, 1);
+    state.deleted[id] = Date.now();
+    state.trash = [{ sub: removedCopy, deletedAt: Date.now() }, ...state.trash].slice(0, TRASH_MAX);
+    logActivity('delete', `${removed.name} moved to trash`, id);
+  });
+}
+function restoreTrash(id) {
+  const entry = state.trash.find(t => t.sub.id === id);
+  if (!entry) return;
+  if (byId(id)) return toast('A subscription with this ID already exists');
+  applyChange(`${entry.sub.name} restored`, () => {
+    state.trash = state.trash.filter(t => t !== entry);
+    delete state.deleted[id];
+    const sub = cleanSub({ ...entry.sub, updatedAt: Date.now() + 1 });
+    if (sub) state.subs.push(sub);
+    logActivity('restore', `${entry.sub.name} restored`, id);
+  });
 }
 
 /* ---------- Edit lock ---------- */
+function isFormDirty() {
+  const dlg = $('#subDialog');
+  if (!dlg?.open) return false;
+  return serializeForm($('#subForm')) !== formBaseline;
+}
 function setLock(open) {
+  if (!open && isFormDirty()) {
+    toast('Unsaved changes — save or cancel the form first');
+    if (unlocked) lockTimer = setTimeout(() => setLock(false), LOCK_AFTER);
+    return false;
+  }
   unlocked = open;
   clearTimeout(lockTimer);
-  if (open) lockTimer = setTimeout(() => { setLock(false); toast('Editing locked again'); }, LOCK_AFTER);
-  if (!open && $('#subDialog').open && $('#subForm').elements.id.value && !editOnce) $('#subDialog').close();
+  if (open) {
+    lockTimer = setTimeout(() => {
+      if (setLock(false)) toast('Editing locked again');
+    }, LOCK_AFTER);
+  }
+  if (!open && $('#subDialog').open) closeSubDialog(true);
   paintLock();
   render();
+  return true;
 }
 function paintLock() {
   const b = $('#lockBtn');
-  b.innerHTML = `${icon(unlocked ? 'unlock' : 'lock')}<span>${unlocked ? 'Editing on' : 'Unlock edit'}</span>`;
-  b.setAttribute('aria-pressed', unlocked);
+  if (b) {
+    b.innerHTML = `${icon(unlocked ? 'unlock' : 'lock')}<span>${unlocked ? 'Editing on' : 'Unlock edit'}</span>`;
+    b.setAttribute('aria-pressed', unlocked);
+  }
   document.body.classList.toggle('unlocked', unlocked);
+  const pill = $('#lockPill');
+  if (pill) {
+    pill.textContent = unlocked ? 'Editing enabled' : 'Read-only';
+    pill.className = 'pill ' + (unlocked ? 'unlocked' : 'locked');
+  }
+  const st = $('#sideEditTitle');
+  if (st) st.textContent = unlocked ? 'Editing enabled' : 'Read-only';
+  const se = $('#sideEditText');
+  if (se) se.textContent = unlocked ? 'Auto-locks after 2 min' : 'Unlock to make changes';
+  const sb = $('#settingsLockBtn');
+  if (sb) sb.textContent = unlocked ? 'Lock editing now' : 'Unlock editing';
 }
-function requireUnlock() {
+function requireUnlock(label = 'make changes') {
   if (unlocked) return true;
-  toast('Locked. Unlock to make changes.', 'Unlock', () => setLock(true));
+  toast(`Read-only mode. Unlock to ${label}.`, 'Unlock', () => setLock(true));
   return false;
 }
+function withUnlock(label, fn) {
+  if (unlocked) return fn();
+  toast(`Read-only. Unlock to ${label}.`, 'Unlock', () => {
+    if (setLock(true)) fn();
+  });
+}
+
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, e => {
   if (unlocked && !e.target.closest('#lockBtn')) {
     clearTimeout(lockTimer);
-    lockTimer = setTimeout(() => { setLock(false); toast('Editing locked again'); }, LOCK_AFTER);
+    lockTimer = setTimeout(() => {
+      if (setLock(false)) toast('Editing locked again');
+    }, LOCK_AFTER);
   }
 }, true));
-document.addEventListener('visibilitychange', () => { if (document.hidden && unlocked) setLock(false); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && unlocked) setLock(false);
+});
+window.addEventListener('beforeunload', e => {
+  if (isFormDirty()) { e.preventDefault(); e.returnValue = ''; }
+});
 
 /* ---------- Router ---------- */
 function currentRoute() {
@@ -258,21 +409,26 @@ function currentRoute() {
 }
 function render() {
   const route = currentRoute();
-  const titles = { dashboard: 'Command centre', subscriptions: 'Subscriptions', calendar: 'Calendar', insights: 'Insights', settings: 'Settings' };
+  const titles = {
+    dashboard: 'Command centre', subscriptions: 'Subscriptions',
+    calendar: 'Calendar', insights: 'Insights', settings: 'Settings'
+  };
   document.title = `${titles[route]} — SubTrack`;
   $('#pageTitle').textContent = titles[route];
   const missing = active().filter(s => toBase(s.amount, s.currency) === null).length;
-  $('#pageSub').textContent = missing
+  const baseText = missing
     ? `${missing} left out of totals: no exchange rate yet`
     : new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  PAGES.forEach(([r]) => $(`#page-${r}`).hidden = r !== route);
+  $('#pageSub').textContent = unlocked ? `${baseText} · Editing enabled` : baseText;
+  PAGES.forEach(([r]) => { const page = $(`#page-${r}`); if (page) page.hidden = r !== route; });
   $$('[data-nav] a').forEach(a => {
     const on = a.dataset.route === route;
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   document.body.dataset.route = route;
-  $('#privacyBtn').classList.toggle('on', state.hide);
+  const privacy = $('#privacyBtn');
+  if (privacy) privacy.classList.toggle('on', state.hide);
   const late = overdue().length;
   $$('[data-nav] a[data-route="subscriptions"]').forEach(a => a.dataset.badge = late || '');
   paintSync();
@@ -282,18 +438,22 @@ function render() {
 }
 
 /* ---------- Home ---------- */
-const payButton = (s, cls = 'btn mini') => `<button class="${cls}" data-action="pay" data-id="${s.id}" aria-label="Mark ${escapeHtml(s.name)} paid">✓ Paid</button>`;
+const payButton = (s, cls = 'btn mini pay') =>
+  `<button class="${cls}" data-action="pay" data-id="${s.id}" aria-label="Mark ${escapeHtml(s.name)} paid">✓ Paid</button>`;
+
 function dueRow(s, date) {
   const d = daysUntil(date);
   return `<li class="due-row" data-swipe="${s.id}">
     <button class="row-btn" data-action="view" data-id="${s.id}">
       ${avatar(s.name)}
-      <span class="grow"><strong>${escapeHtml(s.name)}</strong><span class="muted">${shortDate(date)} · <span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span></span></span>
+      <span class="grow"><strong>${escapeHtml(s.name)}</strong>
+      <span class="muted">${shortDate(date)} · <span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span></span></span>
       <strong class="end">${money(s)}</strong>
     </button>
     ${payButton(s)}
   </li>`;
 }
+
 function renderDashboard() {
   const page = $('#page-dashboard');
   const monthly = monthlyTotal(), budget = budgetInBase();
@@ -311,36 +471,84 @@ function renderDashboard() {
   const paid = state.subs.flatMap(s => s.history).filter(h => h.on.startsWith(month))
     .reduce((t, h) => t + (toBase(h.amount, h.currency) ?? 0), 0);
   const pct = budget ? monthly / budget * 100 : 0;
-  const tile = (action, ic, label) => `<button class="tile" data-action="${action}">${icon(ic)}<span>${label}</span></button>`;
-
   const dueNow = upcoming.filter(([, d]) => daysUntil(d) <= 0).length;
   const late = upcoming.filter(([, d]) => daysUntil(d) < 0).length;
+  const cats = categoryTotals().slice(0, 4);
+  const maxCat = cats[0]?.[1] || 1;
+  const acts = state.activity.slice(0, 5);
+
+  const tile = (action, ic, label) =>
+    `<button class="tile" data-action="${action}">${icon(ic)}<span>${label}</span></button>`;
 
   page.innerHTML = `
-    ${dueNow ? `<div class="card alert"><span><strong>${dueNow} to pay ${late ? `· ${late} overdue` : 'today'}</strong><br><span class="muted">Tap ✓ Paid, or swipe a row right.</span></span>
-      <button class="btn primary" data-action="payall">Pay all</button></div>` : ''}
-    <div class="card hero">
-      <div>
-        <span class="muted">Monthly spend</span>
-        <div class="big-num">${fmt(monthly)}</div>
-        <span class="muted">${fmt(monthly * 12)} a year · ${active().length} active</span>
+    ${dueNow ? `<div class="card alert">
+      <span><strong>${dueNow} to pay ${late ? `· ${late} overdue` : 'today'}</strong><br>
+      <span class="muted">Tap ✓ Paid, atau swipe row ke kanan. Pembayaran boleh undo.</span></span>
+      <button class="btn primary" data-action="payall">Pay all</button>
+    </div>` : ''}
+
+    <div class="hero-grid">
+      <div class="card hero">
+        <div>
+          <span class="muted">Monthly spend</span>
+          <div class="big-num">${fmt(monthly)}</div>
+          <span class="muted">${fmt(monthly * 12)} a year · ${active().length} active</span>
+        </div>
+        <a class="gauge ${pct > 100 ? 'over' : ''}" href="#/settings" style="--p:${Math.min(pct, 100)}" aria-label="Budget">
+          <span><strong>${budget ? Math.round(pct) + '%' : 'Set'}</strong><small>${budget ? 'of budget' : 'budget'}</small></span>
+        </a>
       </div>
-      <a class="gauge ${pct > 100 ? 'over' : ''}" href="#/settings" style="--p:${Math.min(pct, 100)}" aria-label="Budget">
-        <span><strong>${budget ? Math.round(pct) + '%' : 'Set'}</strong><small>${budget ? 'of budget' : 'budget'}</small></span>
-      </a>
+
+      <div class="card kpi-card">
+        <div class="kpi"><span class="muted">To pay · 30 days</span><strong>${fmt(due)}</strong></div>
+        <div class="kpi"><span class="muted">Paid this month</span><strong>${fmt(paid)}</strong></div>
+        <div class="kpi"><span class="muted">Active subscriptions</span><strong>${active().length}</strong></div>
+        <div class="kpi"><span class="muted">Overdue</span><strong class="${late ? 'due' : ''}">${late}</strong></div>
+      </div>
     </div>
+
     <div class="tiles">
       ${tile('add', 'plus', 'Add')}${tile('search', 'search', 'Search')}${tile('ics', 'bell', 'Reminders')}
-      ${tile('privacy', 'eye', state.hide ? 'Show' : 'Hide')}${tile('csv', 'down', 'CSV')}
+      ${tile('privacy', 'eye', state.hide ? 'Show' : 'Hide')}${tile('csv', 'down', 'CSV')}${tile('backup', 'shield', 'Backup')}
     </div>
-    <div class="stats">
-      <div class="card"><span class="muted">To pay, next 30 days</span><div class="stat">${fmt(due)}</div></div>
-      <div class="card"><span class="muted">Paid this month</span><div class="stat">${fmt(paid)}</div></div>
+
+    <div class="dash-grid">
+      <div class="card">
+        <div class="card-head"><h2>Next up</h2><a class="link" href="#/calendar">Open calendar</a></div>
+        ${upcoming.length ? `<ul class="rows">${upcoming.slice(0, 8).map(([s, d]) => dueRow(s, d)).join('')}</ul>`
+          : `<div class="empty">${state.subs.length ? 'Nothing due in the next 30 days.' : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first one</button>'}</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Budget health</h2><a class="link" href="#/settings">Edit budget</a></div>
+        ${budget
+          ? `<div class="big-num small">${Math.round(pct)}%</div>
+             <div class="progress ${pct > 100 ? 'over' : ''}"><span style="width:${Math.min(pct, 100)}%"></span></div>
+             <p class="muted">${pct > 100
+               ? `${fmt(monthly - budget)} over budget this month.`
+               : `${fmt(Math.max(0, budget - monthly))} left before budget.`}</p>`
+          : `<p class="muted">No monthly budget set yet.</p>
+             <a class="btn ghost" href="#/settings">Set a budget</a>`}
+      </div>
     </div>
-    <div class="card">
-      <h2>Next up</h2>
-      ${upcoming.length ? `<ul class="rows">${upcoming.map(([s, d]) => dueRow(s, d)).join('')}</ul>`
-        : `<div class="empty">${state.subs.length ? 'Nothing due in the next 30 days.' : 'No subscriptions yet.<br><button class="btn primary" data-action="add">Add your first one</button>'}</div>`}
+
+    <div class="dash-grid">
+      <div class="card">
+        <h2>Top categories</h2>
+        ${cats.length ? `<ul class="bars">${cats.map(([k, v], i) => `<li>
+          <div class="bar-head"><span>${escapeHtml(k)}</span>
+          <span>${fmt(v)} <span class="muted">${monthly ? Math.round(v / monthly * 100) : 0}%</span></span></div>
+          <div class="track"><div style="width:${v / maxCat * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div>
+        </li>`).join('')}</ul>` : '<p class="muted">Add a subscription to see category spend.</p>'}
+      </div>
+
+      <div class="card">
+        <h2>Recent activity</h2>
+        ${acts.length ? `<ul class="feed">${acts.map(a => `<li>
+          <span class="feed-dot ${escapeHtml(a.type)}"></span>
+          <div><strong>${escapeHtml(a.label)}</strong><small>${new Date(a.at).toLocaleString()}</small></div>
+        </li>`).join('')}</ul>` : '<p class="muted">Activity from edits and payments will appear here.</p>'}
+      </div>
     </div>`;
 }
 
@@ -359,12 +567,17 @@ function renderSubscriptions() {
   if (sort === 'next') list.sort((a, b) => a.paused - b.paused || nextDue(a) - nextDue(b));
 
   const chips = [['all', 'All'], ['overdue', 'Overdue'], ['week', 'Next 7 days'], ['paused', 'Paused']];
-  const match = { all: () => true, overdue: s => !s.paused && daysUntil(nextDue(s)) < 0,
-    week: s => !s.paused && daysUntil(nextDue(s)) <= 7, paused: s => s.paused };
+  const match = {
+    all: () => true,
+    overdue: s => !s.paused && daysUntil(nextDue(s)) < 0,
+    week: s => !s.paused && daysUntil(nextDue(s)) <= 7,
+    paused: s => s.paused
+  };
   const shown = list.filter(match[chip]);
   $('#chips').innerHTML = chips.map(([k, label]) =>
     `<button data-action="chip" data-id="${k}" aria-pressed="${chip === k}">${label} <span>${state.subs.filter(match[k]).length}</span></button>`).join('');
-  $('.toolbar').hidden = $('#chips').hidden = !state.subs.length;
+  const toolbar = $('#subsToolbar');
+  if (toolbar) toolbar.hidden = $('#chips').hidden = !state.subs.length;
 
   $('#subsList').innerHTML = shown.length ? shown.map(s => {
     const next = nextDue(s), d = daysUntil(next);
@@ -372,20 +585,32 @@ function renderSubscriptions() {
       <article class="sub-card ${s.paused ? 'paused' : ''} ${!s.paused && d < 0 ? 'late' : ''}" ${s.paused ? '' : `data-swipe="${s.id}"`}>
         <button class="row-btn" data-action="view" data-id="${s.id}">
           ${avatar(s.name)}
-          <span class="grow"><strong>${escapeHtml(s.name)}</strong><span class="muted">${escapeHtml(s.category)}${s.autopay ? ' · Auto-debit' : ''}</span></span>
+          <span class="grow"><strong>${escapeHtml(s.name)}</strong>
+          <span class="muted">${escapeHtml(s.category)}${s.autopay ? ' · Auto-debit' : ''}</span></span>
           ${paidToday(s) ? '<span class="paid-tag">Paid ✓</span>' : ''}
         </button>
+
         <div class="stat">${money(s)} <span class="muted">/ ${{daily:'day',weekly:'week',monthly:'month',yearly:'year'}[s.cycle]}</span></div>
-        <div class="sub-meta">${s.paused ? '<span>Paused</span>' : `<span>Next: ${shortDate(next)}</span><span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span>`}</div>
+
+        <div class="sub-meta">
+          ${s.paused ? '<span>Paused</span>'
+            : `<span>Next: ${shortDate(next)}</span><span class="${d <= 3 ? 'due' : ''}">${dueLabel(d)}</span>`}
+        </div>
+
         ${s.paused ? '' : payButton(s, 'btn pay')}
+
         ${unlocked ? `
-          <label class="quick">Amount (${s.currency})<input type="number" min="0" step="0.01" inputmode="decimal" value="${state.hide ? '' : s.amount}" data-amount="${s.id}"></label>
+          <div class="quick-row">
+            <label>Amount (${s.currency})
+              <input type="number" min="0" step="0.01" inputmode="decimal" value="${state.hide ? '' : s.amount}" data-amount="${s.id}">
+            </label>
+          </div>
           <div class="actions wrap">
             <button class="btn ghost" data-action="edit" data-id="${s.id}">Edit</button>
             <button class="btn ghost" data-action="duplicate" data-id="${s.id}">Copy</button>
             <button class="btn ghost" data-action="pause" data-id="${s.id}">${s.paused ? 'Resume' : 'Pause'}</button>
             <button class="btn danger" data-action="delete" data-id="${s.id}">Delete</button>
-          </div>` : ''}
+          </div>` : `<div class="locked-note">Read-only · unlock editing to change</div>`}
       </article>`;
   }).join('') : `<div class="card empty full">${state.subs.length
     ? 'Nothing matches.<br><button class="btn ghost" data-action="reset">Show all</button>'
@@ -408,9 +633,11 @@ function renderCalendar() {
   let cells = ['Mo','Tu','We','Th','Fr','Sa','Su'].map(d => `<span class="dow">${d}</span>`).join('') + '<span></span>'.repeat(blanks);
   for (let i = 1; i <= last.getDate(); i++) {
     const list = days[i] || [];
-    cells += `<button class="day ${i === calDay ? 'sel' : ''} ${isThisMonth && i === today.getDate() ? 'today' : ''}" data-action="day" data-day="${i}"
-      aria-label="${i}, ${list.length} payments" aria-pressed="${i === calDay}">${i}<span class="dots">${list.slice(0, 3).map(() => '<i></i>').join('')}</span></button>`;
+    cells += `<button class="day ${i === calDay ? 'sel' : ''} ${isThisMonth && i === today.getDate() ? 'today' : ''}"
+      data-action="day" data-day="${i}" aria-label="${i}, ${list.length} payments" aria-pressed="${i === calDay}">
+      ${i}<span class="dots">${list.slice(0, 3).map(() => '<i></i>').join('')}</span></button>`;
   }
+
   const chosen = days[calDay] || [];
   $('#page-calendar').innerHTML = `
     <div class="card">
@@ -421,39 +648,87 @@ function renderCalendar() {
       </div>
       <div class="cal">${cells}</div>
     </div>
+
     <div class="card">
       <h2>${shortDate(new Date(y, m, calDay))}</h2>
-      ${chosen.length ? `<ul class="rows">${chosen.map(s => `<li><button class="row-btn" data-action="view" data-id="${s.id}">
-        ${avatar(s.name)}<strong class="grow">${escapeHtml(s.name)}</strong><strong class="end">${money(s)}</strong></button></li>`).join('')}</ul>`
-        : '<p class="muted">No payments on this day.</p>'}
+      ${chosen.length ? `<ul class="rows">${chosen.map(s => `<li class="due-row">
+        <button class="row-btn" data-action="view" data-id="${s.id}">
+          ${avatar(s.name)}<strong class="grow">${escapeHtml(s.name)}</strong><strong class="end">${money(s)}</strong>
+        </button>${payButton(s)}
+      </li>`).join('')}</ul>` : '<p class="muted">No payments on this day.</p>'}
     </div>
+
     <button class="btn ghost" data-action="ics">${icon('bell')}Add reminders to my calendar app</button>`;
 }
 
 /* ---------- Insights + savings simulator ---------- */
+function spendHistory() {
+  const map = {};
+  state.subs.forEach(s => s.history.forEach(h => {
+    const k = h.on.slice(0, 7);
+    map[k] = (map[k] || 0) + (toBase(h.amount, h.currency) ?? 0);
+  }));
+  const now = new Date();
+  const keys = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    keys.push(isoDate(d).slice(0, 7));
+  }
+  return keys.map(k => {
+    const d = parseDate(k + '-01');
+    return { key: k, label: d ? d.toLocaleDateString(undefined, { month: 'short' }) : k, value: map[k] || 0 };
+  });
+}
+
 function renderInsights() {
   const entries = categoryTotals();
   const total = monthlyTotal(), max = entries[0]?.[1] || 1;
   const list = active().sort((a, b) => monthlyCost(b) - monthlyCost(a));
   const saved = list.filter(s => simulated.has(s.id)).reduce((t, s) => t + monthlyCost(s), 0);
+  const trend = spendHistory();
+  const maxTrend = Math.max(1, ...trend.map(t => t.value));
+
   $('#page-insights').innerHTML = !list.length
     ? '<div class="card empty">No data yet.<br><button class="btn primary" data-action="add">Add subscription</button></div>'
     : `
-    <div class="card">
-      <h2>Monthly cost by category</h2>
-      <ul class="bars">${entries.map(([k, v], i) => `<li>
-        <div class="bar-head"><span>${escapeHtml(k)}</span><span>${fmt(v)} <span class="muted">${total ? Math.round(v / total * 100) : 0}%</span></span></div>
-        <div class="track"><div style="width:${v / max * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div></li>`).join('')}
-      </ul>
+    <div class="dash-grid">
+      <div class="card">
+        <h2>Monthly cost by category</h2>
+        <ul class="bars">${entries.map(([k, v], i) => `<li>
+          <div class="bar-head"><span>${escapeHtml(k)}</span>
+          <span>${fmt(v)} <span class="muted">${total ? Math.round(v / total * 100) : 0}%</span></span></div>
+          <div class="track"><div style="width:${v / max * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div>
+        </li>`).join('')}</ul>
+      </div>
+
+      <div class="card">
+        <h2>Payment trend</h2>
+        <ul class="bars">${trend.map((t, i) => `<li>
+          <div class="bar-head"><span>${t.label}</span><span>${fmt(t.value)}</span></div>
+          <div class="track"><div style="width:${t.value / maxTrend * 100}%;--c:${COLORS[i % COLORS.length]}"></div></div>
+        </li>`).join('')}</ul>
+      </div>
     </div>
+
     <div class="card">
       <h2>Savings simulator</h2>
       <p class="muted">Tick what you might cancel. Nothing is changed.</p>
       <ul class="rows">${list.map(s => `<li><label class="check">
         <input type="checkbox" data-sim="${s.id}" ${simulated.has(s.id) ? 'checked' : ''}>
-        <span class="grow">${escapeHtml(s.name)}</span><span>${fmt(monthlyCost(s))}/mo</span></label></li>`).join('')}
-      </ul>
+        <span class="grow">${escapeHtml(s.name)}</span><span>${fmt(monthlyCost(s))}/mo</span>
+      </label></li>`).join('')}</ul>
       <div class="result">You would save <strong>${fmt(saved * 12)}</strong> a year</div>
+    </div>
+
+    <div class="card">
+      <h2>Top subscriptions</h2>
+      <ul class="rows">${list.slice(0, 8).map(s => `<li class="due-row">
+        <button class="row-btn" data-action="view" data-id="${s.id}">
+          ${avatar(s.name)}<span class="grow"><strong>${escapeHtml(s.name)}</strong>
+          <span class="muted">${escapeHtml(s.category)}</span></span>
+          <strong class="end">${fmt(monthlyCost(s))}<span class="muted">/mo</span></strong>
+        </button>
+      </li>`).join('')}</ul>
     </div>`;
 }
 
@@ -461,38 +736,48 @@ function renderInsights() {
 function renderSettings() {
   $('#baseCurrency').innerHTML = BASE_CURRENCIES.map(c => `<option ${c === state.base ? 'selected' : ''}>${c}</option>`).join('');
   $('#rateInfo').textContent = state.ratesBase === state.base && state.ratesUpdatedAt
-    ? `Exchange rates updated ${new Date(state.ratesUpdatedAt).toLocaleString()}` : 'Exchange rates not loaded yet.';
+    ? `Exchange rates updated ${new Date(state.ratesUpdatedAt).toLocaleString()}`
+    : 'Exchange rates not loaded yet.';
   const input = $('#budgetInput'), b = budgetInBase();
   input.value = state.hide || !b ? '' : +b.toFixed(2);
   input.disabled = !unlocked;
   input.placeholder = unlocked ? `Amount in ${state.base}` : 'Unlock to change';
-  $('#themeSelect').value = document.documentElement.dataset.theme;
+  $('#themeSelect').value = document.documentElement.dataset.theme || 'dark';
   renderDrive();
+  renderTrash();
+  renderFileInfo();
   $$('[data-locked]').forEach(el => el.classList.toggle('is-locked', !unlocked));
+  paintLock();
 }
-$('#baseCurrency').addEventListener('change', async e => {
-  state.base = e.target.value;
-  state.settingsAt = Date.now();
-  save();
-  await fetchRates(true);
-  render();
-  toast(`Base currency set to ${state.base}`);
-});
-$('#themeSelect').addEventListener('change', e => {
-  document.documentElement.dataset.theme = e.target.value;
-  try { localStorage.setItem('subtrack_theme', e.target.value); } catch {}
-});
-$('#budgetForm').addEventListener('submit', e => {
-  e.preventDefault();
-  if (!requireUnlock()) return;
-  state.budget = Math.max(0, +$('#budgetInput').value || 0);
-  state.budgetCur = state.base;
-  state.settingsAt = Date.now();
-  commit();
-  toast('Budget saved');
-});
+function renderTrash() {
+  const list = $('#trashList');
+  if (!list) return;
+  list.innerHTML = state.trash.length
+    ? state.trash.map(t => `<li class="trash-row">
+        ${avatar(t.sub.name)}
+        <div class="grow"><strong>${escapeHtml(t.sub.name)}</strong>
+        <span class="muted">${fmt(t.sub.amount, t.sub.currency)} · deleted ${new Date(t.deletedAt).toLocaleString()}</span></div>
+        <button class="btn mini" data-action="restore" data-id="${t.sub.id}">Restore</button>
+      </li>`).join('')
+    : '<li class="empty">Trash is empty.</li>';
+  const actions = $('#trashActions');
+  if (actions) actions.hidden = !state.trash.length;
+}
+function renderFileInfo() {
+  const el = $('#fileInfo');
+  if (!el) return;
+  if (typeof FileLink === 'undefined') {
+    el.textContent = 'FileLink tidak tersedia.';
+  } else if (!FileLink.supported) {
+    el.textContent = 'Pelayar tidak menyokong pautan fail. Data disimpan dalam localStorage sahaja.';
+  } else if (FileLink.linked) {
+    el.textContent = `Fail dipaut: ${FileLink.name}` + (fileWriteFailing ? ' (AMARAN: tulis gagal)' : '');
+  } else {
+    el.textContent = 'Tiada fail dipaut.';
+  }
+}
 
-/* ---------- Detail sheet (read only) ---------- */
+/* ---------- Detail sheet ---------- */
 function openSheet(id) {
   const dlg = $('#sheet');
   dlg.dataset.id = id;
@@ -503,19 +788,33 @@ function refreshSheet(id, force = false) {
   const dlg = $('#sheet'), s = byId(id);
   if (!force && (!dlg.open || dlg.dataset.id !== id)) return;
   if (!s) return dlg.close();
+
   $('#sheetBody').innerHTML = `
-    <div class="sheet-top">${avatar(s.name)}<div class="grow"><h2>${escapeHtml(s.name)}</h2><span class="muted">${escapeHtml(s.category)}${s.paused ? ' · Paused' : ''}</span></div>
-      <button class="icon-btn" data-action="close" aria-label="Close">✕</button></div>
-    <div class="big-num">${money(s)}</div>
+    <div class="sheet-top">
+      ${avatar(s.name)}
+      <div class="grow"><h2>${escapeHtml(s.name)}</h2>
+      <span class="muted">${escapeHtml(s.category)}${s.paused ? ' · Paused' : ''}${s.autopay ? ' · Auto-debit' : ''}</span></div>
+      <button class="icon-btn" data-action="close" aria-label="Close">${icon('x')}</button>
+    </div>
+
+    <div class="big-num small">${money(s)}</div>
+
     <dl>
       <dt>Billed</dt><dd>${fmt(s.amount, s.currency)} · ${s.cycle}</dd>
       <dt>Per year</dt><dd>${fmt(monthlyCost(s) * 12)}</dd>
-      ${s.paused ? '' : `<dt>Next payment</dt><dd class="${daysUntil(nextDue(s)) < 0 ? 'due' : ''}">${shortDate(nextDue(s))} (${dueLabel(daysUntil(nextDue(s)))})</dd>`}
+      ${s.paused ? '' : `<dt>Next payment</dt>
+        <dd class="${daysUntil(nextDue(s)) < 0 ? 'due' : ''}">${shortDate(nextDue(s))} (${dueLabel(daysUntil(nextDue(s)))})</dd>`}
       ${s.notes ? `<dt>Notes</dt><dd>${escapeHtml(s.notes)}</dd>` : ''}
     </dl>
-    ${s.history.length ? `<div><h3>Payment history</h3><ul class="rows">${s.history.slice(-5).reverse().map(h =>
-      `<li class="hist"><span>Due ${shortDate(parseDate(h.due))} · paid ${shortDate(parseDate(h.on))}</span><span>${fmt(h.amount, h.currency)}</span></li>`).join('')}</ul>
-      <button class="btn mini" data-action="unpay" data-id="${s.id}">Unmark last payment</button></div>` : ''}
+
+    ${s.history.length ? `<div>
+      <h3>Payment history</h3>
+      <ul class="rows">${s.history.slice(-5).reverse().map(h =>
+        `<li class="hist"><span>Due ${shortDate(parseDate(h.due))} · paid ${shortDate(parseDate(h.on))}</span>
+        <span>${fmt(h.amount, h.currency)}</span></li>`).join('')}</ul>
+      <button class="btn mini" data-action="unpay" data-id="${s.id}">Unmark last payment</button>
+    </div>` : ''}
+
     <div class="actions">
       ${s.paused ? '' : `<button class="btn primary" data-action="pay" data-id="${s.id}">Mark paid</button>`}
       <button class="btn ghost" data-action="quickedit" data-id="${s.id}">Edit</button>
@@ -524,13 +823,19 @@ function refreshSheet(id, force = false) {
 
 /* ---------- Command palette ---------- */
 const COMMANDS = [
-  ['Add subscription', 'add'], ['Pay everything due', 'payall'], ['Sync with Google Drive', 'sync'], ['Unlock or lock editing', 'lock'], ['Hide or show amounts', 'privacy'],
-  ['Add reminders to calendar', 'ics'], ['Export CSV', 'csv'], ['Export backup', 'backup']
+  ['Add subscription', 'add'], ['Pay everything due', 'payall'],
+  ['Open calendar', 'calendar'], ['Open insights', 'insights'],
+  ['Open subscriptions', 'subscriptions'], ['Open settings', 'settings'],
+  ['Sync with Google Drive', 'sync'], ['Unlock or lock editing', 'lock'],
+  ['Hide or show amounts', 'privacy'], ['Add reminders to calendar', 'ics'],
+  ['Export CSV', 'csv'], ['Export backup', 'backup']
 ];
 function renderPalette() {
   const q = $('#paletteInput').value.trim().toLowerCase();
   const subs = state.subs.filter(s => s.name.toLowerCase().includes(q)).slice(0, 6).map(s =>
-    `<li><button class="row-btn" data-action="view" data-id="${s.id}">${avatar(s.name)}<span class="grow">${escapeHtml(s.name)}</span><span class="end">${money(s)}</span></button></li>`);
+    `<li><button class="row-btn" data-action="view" data-id="${s.id}">
+      ${avatar(s.name)}<span class="grow">${escapeHtml(s.name)}</span><span class="end">${money(s)}</span>
+    </button></li>`);
   const cmds = COMMANDS.filter(c => c[0].toLowerCase().includes(q)).map(([label, a]) =>
     `<li><button class="row-btn" data-action="${a}">${icon('bolt')}<span class="grow">${label}</span></button></li>`);
   $('#paletteList').innerHTML = [...subs, ...cmds].join('') || '<li class="empty">Nothing found.</li>';
@@ -547,7 +852,10 @@ $('#paletteInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); $('#paletteList button')?.click(); }
 });
 document.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openPalette();
+  }
 });
 
 /* ---------- Exports ---------- */
@@ -564,30 +872,42 @@ function exportICS() {
   const events = active().map(s => {
     const start = parseDate(s.startDate), day = start.getDate();
     let rule = `FREQ=${s.cycle.toUpperCase()}`;
-    /* day 29-31: use the last valid day of shorter months, like the app does */
     if (day > 28 && (s.cycle === 'monthly' || (s.cycle === 'yearly' && start.getMonth() === 1))) {
       if (s.cycle === 'yearly') rule += ';BYMONTH=2';
       rule += `;BYMONTHDAY=${Array.from({ length: day - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`;
     }
-    return ['BEGIN:VEVENT', `UID:${s.id}@subtrack`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${ymd(nextDue(s))}`,
-      `RRULE:${rule}`, `SUMMARY:${esc(s.name + ' payment (' + s.currency + ' ' + s.amount.toFixed(2) + ')')}`,
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(s.name)} due tomorrow`, 'TRIGGER:-P1D', 'END:VALARM', 'END:VEVENT'].join('\r\n');
+    return ['BEGIN:VEVENT', `UID:${s.id}@subtrack`, `DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${ymd(nextDue(s))}`, `RRULE:${rule}`,
+      `SUMMARY:${esc(s.name + ' payment (' + s.currency + ' ' + s.amount.toFixed(2) + ')')}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY',
+      `DESCRIPTION:${esc(s.name)} due tomorrow`, 'TRIGGER:-P1D', 'END:VALARM', 'END:VEVENT'].join('\r\n');
   });
   download('subtrack-reminders.ics', 'text/calendar',
     ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SubTrack//EN', ...events, 'END:VCALENDAR', ''].join('\r\n'));
   toast('Open the file to add it to your calendar');
 }
 function exportCSV() {
-  /* leading = + - @ would run as a formula in spreadsheets */
   const cell = v => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
-  const rows = [['Name','Amount','Currency','Cycle','Category','Next payment','Status','Notes'],
-    ...state.subs.map(s => [s.name, s.amount, s.currency, s.cycle, s.category, isoDate(nextDue(s)), s.paused ? 'Paused' : 'Active', s.notes])];
-  download(`subtrack-${isoDate(new Date())}.csv`, 'text/csv', '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
+  const rows = [
+    ['Name','Amount','Currency','Cycle','Category','Next payment','Status','Notes'],
+    ...state.subs.map(s => [
+      s.name, s.amount, s.currency, s.cycle, s.category,
+      isoDate(nextDue(s)), s.paused ? 'Paused' : 'Active', s.notes
+    ])
+  ];
+  download(`subtrack-${isoDate(new Date())}.csv`, 'text/csv',
+    '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
   toast('CSV exported');
+}
+function exportBackup() {
+  download(`subtrack-backup-${isoDate(new Date())}.json`, 'application/json', JSON.stringify(state, null, 2));
+  toast('Backup exported');
 }
 $('#importFile').addEventListener('change', e => {
   const file = e.target.files[0];
+  e.target.value = '';
   if (!file) return;
+  if (!requireUnlock('import a backup')) return;
   const reader = new FileReader();
   reader.onload = () => {
     try {
@@ -599,23 +919,45 @@ $('#importFile').addEventListener('change', e => {
       state.subs.forEach(s => next.deleted[s.id] = now);
       next.subs.forEach(s => { delete next.deleted[s.id]; s.updatedAt = now; });
       next.settingsAt = now;
-      state = next;
-      commit();
+      applyChange('Backup imported', () => { state = next; });
       fetchRates().then(render);
-      toast('Backup imported');
-    } catch { toast('Import failed — invalid backup file'); }
+    } catch {
+      toast('Import failed — invalid backup file');
+    }
   };
   reader.readAsText(file);
-  e.target.value = '';
 });
 
 /* ---------- Add / edit dialog ---------- */
-function openDialog(sub = null, once = false) {
-  if (sub && !once && !requireUnlock()) return;
-  editOnce = once && sub ? sub.id : '';
+function serializeForm(form) {
+  const f = form.elements;
+  return JSON.stringify({
+    id: f.id.value, name: f.name.value, amount: f.amount.value,
+    currency: f.currency.value, cycle: f.cycle.value, startDate: f.startDate.value,
+    category: f.category.value, notes: f.notes.value, autopay: f.autopay.checked
+  });
+}
+function onFormChange() {
+  const form = $('#subForm');
+  if (!$('#subDialog').open) return;
+  const f = form.elements;
+  const dirty = serializeForm(form) !== formBaseline;
+  const ok = !!f.name.value.trim() && f.amount.value !== '' && !!f.startDate.value;
+  const badge = $('#dirtyBadge');
+  if (badge) badge.hidden = !dirty;
+  const saveBtn = $('#dialogSave');
+  if (saveBtn) saveBtn.disabled = !dirty || !ok;
+}
+function openDialog(sub = null) {
+  if (!unlocked) { requireUnlock('edit subscriptions'); return; }
   $$('#sheet, #palette').forEach(d => d.open && d.close());
   const form = $('#subForm'), f = form.elements;
+
   $('#dialogTitle').textContent = sub ? 'Edit subscription' : 'Add subscription';
+  $('#dialogHint').textContent = sub
+    ? 'Review carefully. Nothing is saved until you press Save.'
+    : 'Add a subscription. You can change it later in edit mode.';
+
   $('#dialogCurrency').innerHTML = CURRENCIES.map(c => `<option>${c}</option>`).join('');
   f.id.value = sub?.id || '';
   f.name.value = sub?.name || '';
@@ -627,13 +969,25 @@ function openDialog(sub = null, once = false) {
   f.category.value = sub?.category || '';
   f.notes.value = sub?.notes || '';
   f.autopay.checked = !!sub?.autopay;
+
   $('#dialogDelete').hidden = !sub;
   $('#catList').innerHTML = [...new Set(['Entertainment','Music','Tools','Cloud','Utilities','Health', ...state.subs.map(s => s.category)])]
     .map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
   $('#presets').hidden = !!sub;
   $('#presets').innerHTML = PRESETS.map(([n], i) => `<button type="button" data-preset="${i}">${n}</button>`).join('');
+
+  $('#dirtyBadge').hidden = true;
+  $('#dialogSave').disabled = true;
+  formBaseline = serializeForm(form);
   $('#subDialog').showModal();
   if (matchMedia('(pointer: fine)').matches) f.name.focus();
+}
+function closeSubDialog(force = false) {
+  const dlg = $('#subDialog');
+  if (!dlg?.open) return true;
+  if (!force && isFormDirty() && !confirm('Discard unsaved changes?')) return false;
+  dlg.close();
+  return true;
 }
 $('#presets').addEventListener('click', e => {
   const b = e.target.closest('[data-preset]');
@@ -641,137 +995,397 @@ $('#presets').addEventListener('click', e => {
   const f = $('#subForm').elements;
   [f.name.value, f.category.value] = PRESETS[b.dataset.preset];
   f.amount.focus();
+  onFormChange();
+});
+$('#subForm').addEventListener('input', onFormChange);
+$('#subForm').addEventListener('change', onFormChange);
+$('#subDialog').addEventListener('cancel', e => { e.preventDefault(); closeSubDialog(); });
+$('#subDialog').addEventListener('close', () => {
+  formBaseline = '';
+  const badge = $('#dirtyBadge');
+  if (badge) badge.hidden = true;
+  const saveBtn = $('#dialogSave');
+  if (saveBtn) saveBtn.disabled = true;
 });
 $('#subForm').addEventListener('submit', e => {
   e.preventDefault();
-  const f = e.target.elements;
+  if (!unlocked) { toast('Unlock editing to save.', 'Unlock', () => setLock(true)); return; }
+  const form = e.target, f = form.elements;
   const old = byId(f.id.value);
-  if (f.id.value && (!old || (editOnce !== old.id && !requireUnlock()))) return;
+  if (f.id.value && !old) return;
+
   const name = f.name.value.trim();
-  if (!name) { f.name.value = ''; f.name.reportValidity(); return; }
-  /* keep the original anchor date unless the user changes the field */
+  const amount = parseFloat(f.amount.value);
+  if (!name) { f.name.focus(); f.name.reportValidity(); return; }
+  if (!Number.isFinite(amount) || amount < 0) { f.amount.focus(); f.amount.reportValidity(); return; }
+  if (!parseDate(f.startDate.value)) { f.startDate.focus(); f.startDate.reportValidity(); return; }
+  if (old && !isFormDirty()) { toast('No changes to save'); return; }
+  if (old && !confirm(`Save changes to "${old.name}"?`)) return;
+
   const moved = !old || f.startDate.value !== f.startDate.dataset.shown || f.cycle.value !== old.cycle;
   const data = cleanSub({
-    ...old, id: old?.id, name, amount: parseFloat(f.amount.value), currency: f.currency.value, cycle: f.cycle.value,
-    startDate: moved ? f.startDate.value : old.startDate, paidThrough: moved ? '' : old.paidThrough,
-    category: f.category.value.trim() || 'Other', notes: f.notes.value.trim(),
-    autopay: f.autopay.checked, updatedAt: Date.now(),
-    /* a new date or leaving auto-debit starts overdue tracking afresh */
-    trackFrom: moved || (old.autopay && !f.autopay.checked) ? isoDate(startOfToday()) : old.trackFrom
+    ...(old || {}),
+    id: old?.id || uid(),
+    name, amount,
+    currency: f.currency.value,
+    cycle: f.cycle.value,
+    startDate: moved ? f.startDate.value : old.startDate,
+    paidThrough: moved ? '' : old.paidThrough,
+    category: f.category.value.trim() || 'Other',
+    notes: f.notes.value.trim(),
+    autopay: f.autopay.checked,
+    updatedAt: Date.now(),
+    trackFrom: moved || (old?.autopay && !f.autopay.checked)
+      ? isoDate(startOfToday()) : old?.trackFrom
   });
   if (!data) return;
-  if (old) state.subs[state.subs.indexOf(old)] = data; else state.subs.push(data);
+
+  formBaseline = serializeForm(form);
   $('#subDialog').close();
-  commit();
-  toast(old ? 'Subscription updated' : 'Subscription added');
+  applyChange(old ? `Updated ${name}` : `Added ${name}`, () => {
+    if (old) {
+      const i = state.subs.indexOf(old);
+      if (i >= 0) state.subs[i] = data; else state.subs.push(data);
+    } else {
+      state.subs.push(data);
+    }
+    logActivity(old ? 'edit' : 'add', old ? `${name} updated` : `${name} added`, data.id);
+  });
 });
+
+/* ---------- File link gate ---------- */
+function showFileGate() {
+  const dlg = $('#fileGate');
+  if (!dlg) return;
+  const hint = $('#fileGateHint');
+  const actions = $('#fileGateActions');
+  const resumeBtn = $('#fileResumeBtn');
+  const fallbackBtn = $('#fileFallbackBtn');
+  const closeBtn = $('#fileGateClose');
+
+  if (!FileLink.supported) {
+    hint.textContent = 'Pelayar ini tidak menyokong File System Access API. Buka SubTrack dalam Chrome atau Edge.';
+    actions.hidden = true;
+    resumeBtn.hidden = true;
+    fallbackBtn.hidden = false;
+  } else {
+    actions.hidden = false;
+    fallbackBtn.hidden = true;
+    if (FileLink.linked && fileWriteFailing) {
+      hint.textContent = 'Fail tidak dapat ditulis. Pilih fail semula atau pilih fail baru.';
+      resumeBtn.hidden = true;
+    } else if (FileLink.hasPendingResume) {
+      hint.textContent = `Sebelum ini dipaut: ${FileLink.pendingName}`;
+      resumeBtn.hidden = false;
+      resumeBtn.textContent = `Resume ${FileLink.pendingName}`;
+    } else {
+      hint.textContent = 'Pilih fail JSON. Fail ini jadi storan data — setiap perubahan ditulis ke dalamnya.';
+      resumeBtn.hidden = true;
+    }
+  }
+  if (closeBtn) closeBtn.hidden = !FileLink.linked;
+  if (!dlg.open) dlg.showModal();
+}
+
+async function loadFromFile() {
+  try {
+    const data = await FileLink.readFile();
+    if (data && Array.isArray(data.subs)) { state = normalize(data); return; }
+    if (data) {
+      if (!confirm('Fail ini bukan fail data SubTrack. Tulis ganti dengan data semasa?')) {
+        await FileLink.unlink();
+        showFileGate();
+        return;
+      }
+    }
+  } catch (e) { console.warn('Could not read linked file:', e); }
+  try { await FileLink.writeFile(state); } catch (e) { console.warn(e); }
+}
+
+async function handleFilePicked(mode = 'existing') {
+  if (mode === 'new') {
+    try { await FileLink.writeFile(state); fileWriteFailing = false; }
+    catch (e) { toast(e.message); }
+    $('#fileGate').close();
+    if (!appStarted) await startApp();
+    else { persist(); render(); if (typeof Sync !== 'undefined') Sync.changed(); }
+    return;
+  }
+  let loaded = false;
+  try {
+    const data = await FileLink.readFile();
+    if (data && Array.isArray(data.subs)) {
+      if (data.subs.length > 0 && state.subs.length > 0 &&
+          !confirm(`Fail ini ada ${data.subs.length} langganan. Muat masuk SubTrack?`)) {
+        await FileLink.unlink();
+        return;
+      }
+      state = normalize(data);
+      loaded = true;
+    } else if (data) {
+      if (!confirm('Fail ini bukan fail data SubTrack. Tulis ganti dengan data semasa?')) {
+        await FileLink.unlink();
+        return;
+      }
+    }
+  } catch (e) { console.warn(e); }
+  try { await FileLink.writeFile(state); fileWriteFailing = false; }
+  catch (e) { toast(e.message); }
+  $('#fileGate').close();
+  if (!appStarted) {
+    await startApp();
+  } else {
+    persist();
+    if (loaded) logActivity('settings', 'Data dimuat dari fail');
+    render();
+    if (typeof Sync !== 'undefined') Sync.changed();
+  }
+}
+
+async function fileActionNew() {
+  try {
+    await FileLink.pickNew();
+    await handleFilePicked('new');
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(e.message);
+  }
+}
+async function fileActionExisting() {
+  try {
+    await FileLink.pickExisting();
+    await handleFilePicked('existing');
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(e.message);
+  }
+}
+async function fileActionResume() {
+  const ok = await FileLink.resumeWithGesture();
+  if (!ok) { toast('Tidak dapat resume fail. Cuba pilih semula.'); showFileGate(); return; }
+  await loadFromFile();
+  if (!FileLink.linked) return;
+  $('#fileGate').close();
+  await startApp();
+}
+async function fileActionFallback() {
+  state = load();
+  $('#fileGate').close();
+  await startApp();
+  toast('Guna storan pelayar sahaja. Data boleh hilang jika clear cookies.');
+}
 
 /* ---------- Actions ---------- */
 const actions = {
-  add: () => openDialog(),
+  add: () => withUnlock('add a subscription', () => openDialog()),
   view: id => { if ($('#palette').open) $('#palette').close(); openSheet(id); },
   close: () => $('#sheet').close(),
   pay: id => markPaid(id),
-  lock: () => { if ($('#palette').open) $('#palette').close(); setLock(!unlocked); toast(unlocked ? 'Editing unlocked for 2 minutes of inactivity' : 'Editing locked'); },
-  edit: id => byId(id) && openDialog(byId(id)),
-  quickedit: id => byId(id) && openDialog(byId(id), true),
   payall: () => { if ($('#palette').open) $('#palette').close(); payAllDue(); },
   unpay: id => unpay(id),
+  lock: () => {
+    if ($('#palette').open) $('#palette').close();
+    const ok = setLock(!unlocked);
+    if (ok) toast(unlocked ? 'Editing unlocked for 2 minutes of inactivity' : 'Editing locked');
+  },
+  edit: id => withUnlock('edit a subscription', () => { const s = byId(id); if (s) openDialog(s); }),
+  quickedit: id => withUnlock('edit a subscription', () => { const s = byId(id); if (s) openDialog(s); }),
   chip: id => { chip = id; render(); },
-  duplicate: id => {
-    if (!requireUnlock()) return;
+  duplicate: id => withUnlock('copy a subscription', () => {
     const s = byId(id);
+    if (!s) return;
     openDialog();
     const f = $('#subForm').elements;
-    f.name.value = `${s.name} (copy)`; f.amount.value = s.amount; f.currency.value = s.currency;
-    f.cycle.value = s.cycle; f.category.value = s.category; f.startDate.value = isoDate(nextDue(s));
-    f.notes.value = s.notes; f.autopay.checked = s.autopay;
-  },
-  remove: () => { const id = $('#subForm').elements.id.value; $('#subDialog').close(); deleteSub(id); },
-  pause: id => {
-    if (!requireUnlock()) return;
+    f.name.value = `${s.name} (copy)`;
+    f.amount.value = s.amount;
+    f.currency.value = s.currency;
+    f.cycle.value = s.cycle;
+    f.category.value = s.category;
+    f.startDate.value = isoDate(nextDue(s));
+    f.notes.value = s.notes;
+    f.autopay.checked = s.autopay;
+    onFormChange();
+    f.amount.focus();
+  }),
+  remove: () => {
+    const id = $('#subForm').elements.id.value;
+    if (!id) return;
     const s = byId(id);
-    s.paused = !s.paused;
-    if (!s.paused) s.trackFrom = isoDate(startOfToday());
-    touch(s);
-    commit();
+    if (!s) return;
+    if (!confirm(`Move "${s.name}" to trash?`)) return;
+    closeSubDialog(true);
+    deleteSub(id);
   },
-  delete: id => { if (requireUnlock()) deleteSub(id); },
-  sync: () => { if ($('#palette').open) $('#palette').close(); Sync.connected() ? (Sync.status === 'signin' ? Sync.signIn() : Sync.run()) : (location.hash = '#/settings'); },
-  drivesave: () => {
+  pause: id => withUnlock('pause or resume a subscription', () => {
+    const s = byId(id);
+    if (!s) return;
+    applyChange(s.paused ? `${s.name} resumed` : `${s.name} paused`, () => {
+      s.paused = !s.paused;
+      if (!s.paused) s.trackFrom = isoDate(startOfToday());
+      touch(s);
+      logActivity('edit', `${s.name} ${s.paused ? 'paused' : 'resumed'}`, s.id);
+    });
+  }),
+  delete: id => withUnlock('delete a subscription', () => {
+    const s = byId(id);
+    if (!s) return;
+    if (!confirm(`Move "${s.name}" to trash? You can restore it from Settings.`)) return;
+    deleteSub(id);
+  }),
+  restore: id => withUnlock('restore a subscription', () => restoreTrash(id)),
+  emptytrash: () => withUnlock('empty trash', () => {
+    if (!state.trash.length) return;
+    if (!confirm('Permanently delete everything in Trash?')) return;
+    applyChange('Trash emptied', () => {
+      state.trash = [];
+      logActivity('trash', 'Trash emptied');
+    });
+  }),
+  sync: () => {
+    if ($('#palette').open) $('#palette').close();
+    if (!Sync.connected()) location.hash = '#/settings';
+    else if (Sync.status === 'signin') Sync.signIn();
+    else Sync.run();
+  },
+  drivesave: () => withUnlock('save Google client ID', () => {
     const id = $('#clientId').value.trim();
     if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) return toast('That does not look like a Google client ID');
     Sync.configure(id);
     render();
+  }),
+  disconnect: () => withUnlock('disconnect Drive', () => {
+    Sync.disconnect();
+    render();
+    toast('Disconnected. The Drive copy is kept.');
+  }),
+  privacy: () => {
+    if ($('#palette').open) $('#palette').close();
+    state.hide = !state.hide;
+    save();
+    render();
   },
-  disconnect: () => { Sync.disconnect(); render(); toast('Disconnected. The copy in Drive is kept.'); },
-  privacy: () => { if ($('#palette').open) $('#palette').close(); state.hide = !state.hide; commit(); },
   search: () => openPalette(),
+  settings: () => { if ($('#palette').open) $('#palette').close(); location.hash = '#/settings'; },
+  dashboard: () => { if ($('#palette').open) $('#palette').close(); location.hash = '#/dashboard'; },
+  subscriptions: () => { if ($('#palette').open) $('#palette').close(); location.hash = '#/subscriptions'; },
+  calendar: () => { if ($('#palette').open) $('#palette').close(); location.hash = '#/calendar'; },
+  insights: () => { if ($('#palette').open) $('#palette').close(); location.hash = '#/insights'; },
   reset: () => { chip = 'all'; $('#search').value = ''; $('#filterCat').value = ''; render(); },
   day: (_, b) => { calDay = +b.dataset.day; render(); },
-  month: (_, b) => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + +b.dataset.step, 1); calDay = null; render(); },
+  month: (_, b) => {
+    calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + +b.dataset.step, 1);
+    calDay = null;
+    render();
+  },
   ics: () => exportICS(),
   csv: () => exportCSV(),
-  backup: () => { download(`subtrack-backup-${isoDate(new Date())}.json`, 'application/json', JSON.stringify(state, null, 2)); toast('Backup exported'); },
-  import: () => requireUnlock() && $('#importFile').click(),
-  clear: () => {
-    if (!requireUnlock() || !confirm('Delete ALL subscriptions on this device? Drive sync is disconnected and the Drive copy is kept.')) return;
+  backup: () => exportBackup(),
+  import: () => withUnlock('import a backup', () => $('#importFile').click()),
+  clear: () => withUnlock('clear all data', () => {
+    if (!confirm('Delete ALL subscriptions on this device? Drive sync is disconnected and the Drive copy is kept.')) return;
     Sync.disconnect();
-    state = emptyState();
-    commit();
-    toast('All data cleared');
-  }
+    applyChange('All data cleared', () => { state = emptyState(); });
+  }),
+  filepicknew: () => fileActionNew(),
+  filepickexisting: () => fileActionExisting(),
+  fileresume: () => fileActionResume(),
+  filefallback: () => fileActionFallback(),
+  fileclose: () => { if (FileLink.linked) $('#fileGate').close(); else toast('Paut fail dahulu.'); },
+  fileChange: () => { $('#fileGate').close(); showFileGate(); },
+  fileUnlink: () => withUnlock('unlink fail', async () => {
+    if (!confirm('Unlink fail data? Fail kekal di disk, tapi SubTrack tak boleh simpan sampai dipaut semula.')) return;
+    await FileLink.unlink();
+    showFileGate();
+  })
 };
+
 document.addEventListener('click', e => {
   const btn = e.target.closest('[data-action]');
-  if (btn) actions[btn.dataset.action]?.(btn.dataset.id, btn);
+  if (btn) { actions[btn.dataset.action]?.(btn.dataset.id, btn); return; }
+  const closer = e.target.closest('[data-close]');
+  if (closer) {
+    const dlg = closer.closest('dialog');
+    if (dlg?.id === 'subDialog') closeSubDialog();
+    else dlg?.close();
+  }
 });
-document.addEventListener('change', e => {
-  const id = e.target.dataset?.sim;
-  if (!id) return;
-  e.target.checked ? simulated.add(id) : simulated.delete(id);
-  render();
-  $(`[data-sim="${id}"]`)?.focus();
-});
-$$('dialog').forEach(d => d.addEventListener('click', e => {
-  if (e.target === d || e.target.closest('[data-close]')) d.close();
-}));
-['search', 'sortBy', 'filterCat'].forEach(id => $(`#${id}`).addEventListener('input', renderSubscriptions));
 
-function deleteSub(id) {
-  const i = state.subs.findIndex(s => s.id === id);
-  if (i < 0) return;
-  if ($('#sheet').open) $('#sheet').close();
-  const [removed] = state.subs.splice(i, 1);
-  state.deleted[id] = Date.now();
-  commit();
-  toast(`${removed.name} deleted`, 'Undo', () => {
-    delete state.deleted[id];
-    removed.updatedAt = Date.now() + 1;
-    state.subs.splice(i, 0, removed);
-    commit();
-  });
-}
-
-/* Quick amount edit on a card (unlocked mode only) */
 document.addEventListener('change', e => {
-  const s = byId(e.target.dataset?.amount);
-  if (!s || !requireUnlock()) return;
+  const simId = e.target.dataset?.sim;
+  if (simId) {
+    e.target.checked ? simulated.add(simId) : simulated.delete(simId);
+    render();
+    $(`[data-sim="${simId}"]`)?.focus();
+    return;
+  }
+  const amountId = e.target.dataset?.amount;
+  const s = byId(amountId);
+  if (!s) return;
+  if (!unlocked) {
+    e.target.value = state.hide ? '' : s.amount;
+    toast('Unlock editing to change amounts.', 'Unlock', () => setLock(true));
+    return;
+  }
   const value = parseFloat(e.target.value), old = s.amount;
-  if (!(value >= 0)) return render();
+  if (!(value >= 0)) { e.target.value = state.hide ? '' : old; return; }
   if (value === old) return;
-  s.amount = value;
-  touch(s);
-  commit();
-  toast(`${s.name} amount updated`, 'Undo', () => { s.amount = old; touch(s); commit(); });
+  applyChange(`${s.name} amount updated`, () => {
+    s.amount = value;
+    touch(s);
+    logActivity('edit', `${s.name} amount changed`, s.id);
+  });
 });
 
-/* Swipe right to mark paid (touch) */
+$$('dialog').forEach(d => d.addEventListener('click', e => {
+  if (e.target !== d) return;
+  if (d.id === 'subDialog') closeSubDialog();
+  else if (d.id === 'fileGate') { if (FileLink.linked) d.close(); }
+  else d.close();
+}));
+
+['search', 'sortBy', 'filterCat'].forEach(id => {
+  const el = $(`#${id}`);
+  if (el) el.addEventListener('input', renderSubscriptions);
+});
+
+/* ---------- Settings event listeners ---------- */
+$('#baseCurrency').addEventListener('change', async e => {
+  if (!unlocked) {
+    e.target.value = state.base;
+    toast('Unlock editing to change base currency.', 'Unlock', () => setLock(true));
+    return;
+  }
+  state.base = e.target.value;
+  state.settingsAt = Date.now();
+  save();
+  await fetchRates(true);
+  render();
+  toast(`Base currency set to ${state.base}`);
+});
+$('#themeSelect').addEventListener('change', e => {
+  document.documentElement.dataset.theme = e.target.value;
+  try { localStorage.setItem('subtrack_theme', e.target.value); } catch {}
+});
+$('#budgetForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!requireUnlock('save the budget')) return;
+  const value = Math.max(0, +$('#budgetInput').value || 0);
+  applyChange('Budget saved', () => {
+    state.budget = value;
+    state.budgetCur = state.base;
+    state.settingsAt = Date.now();
+    logActivity('settings', 'Budget updated');
+  });
+});
+
+/* ---------- Swipe ---------- */
 let swipe = null;
-const endSwipe = () => { if (swipe) { swipe.el.style.transform = ''; swipe.el.classList.remove('ready'); swipe = null; } };
+const endSwipe = () => {
+  if (swipe) { swipe.el.style.transform = ''; swipe.el.classList.remove('ready'); swipe = null; }
+};
 document.addEventListener('pointerdown', e => {
   const el = e.target.closest('[data-swipe]');
-  if (el && e.pointerType === 'touch' && !e.target.closest('input, .btn')) swipe = { el, x: e.clientX, y: e.clientY, dx: 0 };
+  if (el && e.pointerType === 'touch' && !e.target.closest('input, .btn')) {
+    swipe = { el, x: e.clientX, y: e.clientY, dx: 0 };
+  }
 });
 document.addEventListener('pointermove', e => {
   if (!swipe) return;
@@ -785,7 +1399,7 @@ document.addEventListener('pointerup', () => {
   const { el, dx } = swipe;
   const ready = el.classList.contains('ready');
   endSwipe();
-  if (dx > 10) {   // a drag must not also open the details
+  if (dx > 10) {
     const stop = e => { e.stopPropagation(); e.preventDefault(); };
     document.addEventListener('click', stop, { capture: true, once: true });
     setTimeout(() => document.removeEventListener('click', stop, true), 50);
@@ -794,13 +1408,17 @@ document.addEventListener('pointerup', () => {
 });
 document.addEventListener('pointercancel', endSwipe);
 
-/* ---------- Google Drive UI ---------- */
+/* ---------- Drive UI ---------- */
 function syncText() {
   const last = Sync.lastSync() ? `Last synced ${new Date(Sync.lastSync()).toLocaleString()}` : 'Not synced yet';
-  return { ok: last, idle: last, syncing: 'Syncing…', signin: `Sign in to sync. ${last}`, error: Sync.error }[Sync.status];
+  return {
+    ok: last, idle: last, syncing: 'Syncing…',
+    signin: `Sign in to sync. ${last}`, error: Sync.error
+  }[Sync.status] || last;
 }
 function paintSync() {
   const b = $('#syncBtn');
+  if (!b) return;
   b.hidden = !Sync.connected();
   b.dataset.state = Sync.status;
   b.title = syncText();
@@ -813,38 +1431,95 @@ function renderDrive() {
   $('#driveStatus').textContent = on ? syncText() : 'Not connected.';
   $('#syncNow').textContent = Sync.status === 'signin' ? 'Sign in with Google' : 'Sync now';
 }
-window.onSyncStatus = () => { paintSync(); if (currentRoute() === 'settings') renderDrive(); };
-window.onSyncData = () => { fetchRates().then(render); render(); };
+window.onSyncStatus = () => {
+  paintSync();
+  if (currentRoute() === 'settings') renderDrive();
+};
+window.onSyncData = () => {
+  if (isFormDirty()) { toast('Drive updated — finish or cancel your edit to see changes'); return; }
+  fetchRates().then(render);
+  render();
+};
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  Sync.run && Sync.connected() && Sync.status !== 'signin' ? Sync.run() : render();
+  if (Sync.connected() && Sync.status !== 'signin') Sync.run();
+  else render();
 });
-window.addEventListener('storage', e => { if (e.key === LS_KEY) { state = load(); render(); Sync.changed(); } });
+window.addEventListener('storage', e => {
+  if (e.key === LS_KEY) {
+    if (isFormDirty()) return;
+    state = load();
+    render();
+    if (typeof Sync !== 'undefined') Sync.changed();
+  }
+});
 
 /* ---------- Install ---------- */
 let installEvent = null;
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function paintInstall() {
-  $('#installCard').hidden = installed();
-  $('#installBtn').hidden = !installEvent;
-  $('#installHint').hidden = !!installEvent;
+  const card = $('#installCard');
+  const btn = $('#installBtn');
+  const hint = $('#installHint');
+  if (!card) return;
+  card.hidden = installed();
+  if (btn) btn.hidden = !installEvent;
+  if (hint) hint.hidden = !!installEvent;
 }
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; paintInstall(); });
-window.addEventListener('appinstalled', () => { installEvent = null; $('#installCard').hidden = true; toast('SubTrack installed'); });
-$('#installBtn').addEventListener('click', async () => {
-  await installEvent?.prompt();
-  installEvent = null;     // the browser allows one prompt per event
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installEvent = e;
   paintInstall();
 });
-paintInstall();
+window.addEventListener('appinstalled', () => {
+  installEvent = null;
+  const card = $('#installCard');
+  if (card) card.hidden = true;
+  toast('SubTrack installed');
+});
+$('#installBtn').addEventListener('click', async () => {
+  await installEvent?.prompt();
+  installEvent = null;
+  paintInstall();
+});
 
 /* ---------- Boot ---------- */
-$$('[data-nav]').forEach(nav => nav.innerHTML = PAGES.map(([r, i, label]) =>
-  `<a href="#/${r}" data-route="${r}">${icon(i)}<span>${label}</span></a>`).join(''));
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
-paintLock();
-persist();                      // store the tracking start date for older data
-render();                       // show saved data immediately
-fetchRates().then(render);      // then refresh rates
-Sync.start();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+async function startApp() {
+  if (appStarted) { render(); return; }
+  appStarted = true;
+  persist();
+  paintLock();
+  paintInstall();
+  render();
+  fetchRates().then(render);
+  Sync.start();
+}
+
+async function boot() {
+  $$('[data-nav]').forEach(nav => {
+    nav.innerHTML = PAGES.map(([r, i, label]) =>
+      `<a href="#/${r}" data-route="${r}">${icon(i)}<span>${label}</span></a>`).join('');
+  });
+  window.addEventListener('hashchange', () => {
+    window.scrollTo(0, 0);
+    if (FileLink.supported && !FileLink.linked) return;
+    render();
+  });
+  $('#fileGate').addEventListener('cancel', e => {
+    if (!FileLink.linked) e.preventDefault();
+  });
+  paintLock();
+  paintInstall();
+  paintSync();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  await FileLink.tryResume();
+  if (!FileLink.linked) {
+    showFileGate();
+    return;
+  }
+  await loadFromFile();
+  if (FileLink.linked) await startApp();
+}
+
+boot();
